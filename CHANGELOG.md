@@ -5,6 +5,8 @@ Versions follow CalVer from git tags. This file starts at the sketch.
 
 ## Unreleased
 
+## [2026.12.0a1] - 2026-12-02
+
 ### Added
 
 - ATMOSNET framing (`EE BB`, CRC-8 / CRC-16), `FrameParser`, encode/decode helpers.
