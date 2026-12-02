@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pyatmos_serial.__main__ import main
+import pyatmos_serial.__main__ as cli
 from pyatmos_serial.diagnostics.iter_frames import load_capture
 from pyatmos_serial.diagnostics.trace import trace_frames
 from pyatmos_serial.errors import ProtocolError
@@ -37,7 +37,16 @@ from pyatmos_serial.protocol.frame import (
 from pyatmos_serial.protocol.half import quantity_to_half
 from pyatmos_serial.telemetry.decoders.c0_reply import decode_c0_reply
 from pyatmos_serial.telemetry.decoders.c0_wg import decode_c0_wg
-from pyatmos_serial.telemetry.decoders.display import decode_display, decode_display_payloads
+from pyatmos_serial.telemetry.decoders.display import (
+    _display_records,
+    _line_observations,
+    _number_in_field,
+    _record_observations,
+    _record_region,
+    assemble_display_record_stream,
+    decode_display,
+    decode_display_payloads,
+)
 from pyatmos_serial.telemetry.decoders.identify import decode_identify
 from pyatmos_serial.telemetry.observation import Observation
 from pyatmos_serial.telemetry.peers import PeerInventory
@@ -288,7 +297,7 @@ def test_trace_filters_and_cli_trace_address(capsys: pytest.CaptureFixture[str])
     frames = list(iter_raw_frames(raw))
     filtered = trace_frames(frames, address=ADDR_WG1000, kind=KIND_TYPE1, payload_prefix=b"\xc0")
     assert all(item.address == f"{ADDR_WG1000:06X}" for item in filtered)
-    assert main(["trace", str(FIXTURES / "sample_bus_chunk.bin"), "--address", "0B0001", "--limit", "1"]) == 0
+    assert cli.main(["trace", str(FIXTURES / "sample_bus_chunk.bin"), "--address", "0B0001", "--limit", "1"]) == 0
     assert "0B0001" in capsys.readouterr().out
 
 
@@ -315,8 +324,6 @@ def test_cli_module_main_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
     import sys
 
-    import pyatmos_serial.__main__ as cli
-
     monkeypatch.setattr(sys, "argv", ["pyatmos_serial", "peers", str(FIXTURES / "sample_bus_chunk.bin")])
     with pytest.raises(SystemExit) as exited:
         runpy.run_module("pyatmos_serial", run_name="__main__")
@@ -327,6 +334,13 @@ def test_cli_module_main_guard(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", lambda self, args=None: _Args())
     assert cli.main([]) == 1
+
+
+def test_cli_trace_filters_all_addresses(capsys: pytest.CaptureFixture[str]) -> None:
+    """Trace with an unmatched --address walks the loop without printing."""
+    chunk = str(FIXTURES / "sample_bus_chunk.bin")
+    assert cli.main(["trace", chunk, "--address", "FFFFFF", "--limit", "5"]) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_expected_frame_size_header_only() -> None:
@@ -393,21 +407,21 @@ def test_identify_rejects_wrong_status() -> None:
 
 def test_display_private_edge_paths() -> None:
     """Drive truncated pages, bad terminators, and line-observation edges."""
-    import pyatmos_serial.telemetry.decoders.display as display
-
     # Cursor=0 needs 11-byte header before records.
     with pytest.raises(ValueError, match="truncated"):
-        display._display_records(b"\x08\x05\x06\x10\x00\x00\x00\x00")
+        _display_records(b"\x08\x05\x06\x10\x00\x00\x00\x00")
+    # Envelope only (cursor != 0): empty region, no truncate error.
+    assert _display_records(b"\x08\x05\x06\x10\x01\x00") == []
     # Incomplete trailing header bytes → break without error.
     prefix = b"\x08\x05\x06\x10\x01\x00"  # cursor != 0 → offset 6
-    assert display._display_records(prefix + b"\x00\x01\x02") == []
+    assert _display_records(prefix + b"\x00\x01\x02") == []
     # Record claims more text than remains.
     header = bytes([1, 0, 0, 0x14, 0x03, 0, 0, 0xF6, 0x03, 20])
-    assert display._display_records(prefix + header + b"hi") == []
+    assert _display_records(prefix + header + b"hi") == []
     # Bad NUL terminator.
     header2 = bytes([1, 0, 0, 0x14, 0x03, 0, 0, 0xF6, 0x03, 2])
     with pytest.raises(ValueError, match="terminator"):
-        display._display_records(prefix + header2 + b"ABXno")
+        _display_records(prefix + header2 + b"ABXno")
     # ValueError path in decode_display.
     bad = decode_frame(
         encode_frame(
@@ -419,12 +433,12 @@ def test_display_private_edge_paths() -> None:
     )
     assert decode_display(bad) is None
 
-    assert display._record_observations({"body": "x", "title": 1}, 0, 0.0) == ()
-    assert display._line_observations(b"\xff\x00\x00", caption=9999, first=0, second=0, group=0, address=0, stamp=0.0) == ()
-    assert display._line_observations(b"\xff\x01\x00", caption=1260, first=0, second=0, group=0, address=0, stamp=0.0) == ()
-    assert display._line_observations(b"nope", caption=1014, first=0, second=0, group=0, address=0, stamp=0.0) == ()
+    assert _record_observations({"body": "x", "title": 1}, 0, 0.0) == ()
+    assert _line_observations(b"\xff\x00\x00", caption=9999, first=0, second=0, group=0, address=0, stamp=0.0) == ()
+    assert _line_observations(b"\xff\x01\x00", caption=1260, first=0, second=0, group=0, address=0, stamp=0.0) == ()
+    assert _line_observations(b"nope", caption=1014, first=0, second=0, group=0, address=0, stamp=0.0) == ()
     assert (
-        display._line_observations(
+        _line_observations(
             b"1 `C / 2 `C",
             caption=9999,
             first=0x0627,
@@ -435,9 +449,9 @@ def test_display_private_edge_paths() -> None:
         )
         == ()
     )
-    assert display._number_in_field("abc", 0) is None
-    assert display._number_in_field("1", 5) is None
-    assert display._number_in_field("1/2", 1) == pytest.approx(2.0)
+    assert _number_in_field("abc", 0) is None
+    assert _number_in_field("1", 5) is None
+    assert _number_in_field("1/2", 1) == pytest.approx(2.0)
 
 
 def test_unsupported_kind_is_not_crc_failure() -> None:
@@ -480,28 +494,165 @@ async def test_feed_trims_last_batches() -> None:
     assert len(feed.last_batches) == 32
 
 
+async def test_feed_start_reuses_task_and_stop_without_start() -> None:
+    """Second start keeps the same task; stop is safe before start."""
+    source = ReplaySource(b"\x01\x02", chunk_size=2, idle_timeout=0.05)
+    feed = AtmosSerialFeed(source)
+    await feed.stop()
+    first = feed.start()
+    second = feed.start()
+    assert first is second
+    await feed.stop()
+
+
+async def test_feed_loop_reraises_source_errors() -> None:
+    """Unexpected source failures are logged and re-raised from the listen task."""
+
+    class _Boom:
+        async def read(self, max_bytes: int) -> bytes:
+            del max_bytes
+            raise RuntimeError("boom")
+
+        async def close(self) -> None:
+            return None
+
+    feed = AtmosSerialFeed(_Boom())
+    task = feed.start()
+    with pytest.raises(RuntimeError, match="boom"):
+        await asyncio.wait_for(task, timeout=1)
+
+
+async def test_serial_port_open_close_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover SerialPortSource open/read/close branches without a real device."""
+    from pyatmos_serial.port import SerialPortSource, SerialSettings
+
+    class _Fake:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def read(self, size: int = 1) -> bytes:
+            return b"\x00" * size
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake = _Fake()
+    monkeypatch.setattr("pyatmos_serial.port._open_port", lambda _settings: fake)
+    source = SerialPortSource(SerialSettings(port="/dev/ttyUSB0"))
+    await source.open()
+    await source.open()
+    assert await source.read(2) == b"\x00\x00"
+    await source.close()
+    await source.close()
+    assert fake.closed
+
+
+def test_open_port_validates_and_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_open_port`` rejects an empty port string and opens via pyserial."""
+    import pyatmos_serial.port as port_mod
+    from pyatmos_serial.port import SerialSettings
+
+    with pytest.raises(ProtocolError, match="empty"):
+        port_mod._open_port(SerialSettings(port="   "))
+
+    class _Serial:
+        def __init__(self, **kwargs: object) -> None:
+            self.kwargs = kwargs
+
+        def read(self, size: int = 1) -> bytes:
+            del size
+            return b""
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setitem(__import__("sys").modules, "serial", type("m", (), {"Serial": _Serial})())
+    # Re-import path uses `import serial` inside the function — inject via sys.modules.
+    opened = port_mod._open_port(SerialSettings(port="/dev/ttyUSB0"))
+    assert opened is not None
+
+
 def test_record_region_rejects_short_envelope() -> None:
     """Display envelope shorter than six bytes yields an empty region."""
-    import pyatmos_serial.telemetry.decoders.display as display
-
-    assert display._record_region(b"\x08\x05") == b""
-    assert display._record_region(b"\x00\x01\x02\x03\x04\x05") == b""
+    assert _record_region(b"\x08\x05") == b""
+    assert _record_region(b"\x00\x01\x02\x03\x04\x05") == b""
 
 
 def test_display_split_caption_across_enveloped_pages() -> None:
     """A caption record split across two page envelopes still decodes."""
-    import pyatmos_serial.telemetry.decoders.display as display
-
     body = b"3,6 `C"
     # style=1 option=0 group=1 first=788 second=0 title=1014 size=len(body)
     record = bytes([1, 0, 1, 0x14, 0x03, 0, 0, 0xF6, 0x03, len(body)]) + body + b"\x00"
     mid = 12
     page_a = b"\x08\x05\x06\x10\x01\x00" + record[:mid]
     page_b = b"\x08\x05\x06\x10\x02\x00" + record[mid:]
-    stream = display.assemble_display_record_stream([page_a, page_b])
+    stream = assemble_display_record_stream([page_a, page_b])
     assert stream == record
     obs = decode_display_payloads([page_a, page_b])
     assert any(item.key == "outdoor_temp" and item.value == pytest.approx(3.6) for item in obs)
+
+
+def test_c0_wg_skips_individual_zero_fields() -> None:
+    """Each zero half-word is omitted while sibling fields still decode."""
+    comfort = quantity_to_half(21.0).to_bytes(2, "little")
+    reduced = quantity_to_half(18.0).to_bytes(2, "little")
+    # data[0]=sub, [2]=temp, [4]=humid, [17]=comfort, [19]=reduced
+    room_data = bytes([1, 0]) + b"\x00\x00" + b"\x00\x00" + bytes(11) + comfort + reduced
+    room = bytes([2, 2 + len(room_data)]) + room_data
+
+    outdoor_max = quantity_to_half(10.0).to_bytes(2, "little")
+    # data[0]=sub, [3..]=af,af_min,af_max
+    outdoor_data = bytes([0, 0, 0]) + b"\x00\x00" + b"\x00\x00" + outdoor_max
+    outdoor = bytes([2, 2 + len(outdoor_data)]) + outdoor_data
+
+    wf = quantity_to_half(45.0).to_bytes(2, "little")
+    boiler = bytes([2, 24, 5, 0x0B]) + b"\x00\x00" + b"\x00\x00" + bytes(11) + b"\x00\x00" + wf + b"\x00"
+
+    payload = b"\xc0\x00\x01\x00\x00\x00" + room + outdoor + boiler
+    frame = decode_frame(encode_frame(sequence=1, kind=KIND_TYPE1, address=ADDR_WG1000, payload=payload))
+    batch = decode_c0_wg(frame)
+    assert batch is not None
+    keys = {obs.key for obs in batch.observations}
+    assert "room_temp" not in keys
+    assert "room_humidity" not in keys
+    assert "comfort_setpoint" in keys
+    assert "reduced_setpoint" in keys
+    assert "outdoor_temp" not in keys
+    assert "outdoor_temp_min" not in keys
+    assert "outdoor_temp_max" in keys
+    assert "boiler_temp" not in keys
+    assert "dhw_temp" in keys
+
+    # sf present, wf missing (covers the remaining boiler branch).
+    sf = quantity_to_half(58.0).to_bytes(2, "little")
+    boiler_sf_only = bytes([2, 24, 5, 0x0B]) + sf + b"\x00\x00" + bytes(11) + b"\x00\x00" + b"\x00\x00" + b"\x00"
+    sf_batch = decode_c0_wg(
+        decode_frame(
+            encode_frame(
+                sequence=1,
+                kind=KIND_TYPE1,
+                address=ADDR_WG1000,
+                payload=b"\xc0\x00\x01\x00\x00\x00" + boiler_sf_only,
+            )
+        )
+    )
+    assert sf_batch is not None
+    assert {obs.key for obs in sf_batch.observations} == {"boiler_temp"}
+
+    # Explicit false branches for setpoints and boiler/DHW when everything is zero.
+    zero_room = bytes([2, 23, 1, 0]) + bytes(20)
+    zero_boiler = bytes([2, 24, 5, 0x0B]) + bytes(20)
+    empty = decode_c0_wg(
+        decode_frame(
+            encode_frame(
+                sequence=1,
+                kind=KIND_TYPE1,
+                address=ADDR_WG1000,
+                payload=b"\xc0\x00\x01\x00\x00\x00" + zero_room + zero_boiler,
+            )
+        )
+    )
+    assert empty is None
 
 
 def test_display_single_page_scan_finds_known_captions() -> None:
