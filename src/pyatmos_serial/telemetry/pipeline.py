@@ -73,11 +73,12 @@ class TelemetryPipeline:
         if per_frame is not None:
             for observation in per_frame.observations:
                 latest[(observation.key, observation.channel)] = observation
-        # Caption scan: emit lines present on this page, newly completed by joining
-        # with prior pages, or whose value changed through reassembly — never
-        # republish untouched cached captions with a fresh timestamp.
-        prior_values = {
-            (observation.key, observation.channel): observation.value
+        # Caption scan: emit lines present on this page, or newly completed by
+        # joining with prior pages. Do not republish cached captions, and do not
+        # treat a different value from an older cycle still in the window as a
+        # fresh sample for the current page.
+        prior_keys = {
+            (observation.key, observation.channel)
             for observation in decode_display_payloads(
                 previous,
                 source_address=frame.address,
@@ -98,7 +99,7 @@ class TelemetryPipeline:
             now=now,
         ):
             key = (observation.key, observation.channel)
-            if key in current_keys or key not in prior_values or prior_values[key] != observation.value:
+            if key in current_keys or key not in prior_keys:
                 latest[key] = observation
         return ObservationBatch(
             frame_address=frame.address,

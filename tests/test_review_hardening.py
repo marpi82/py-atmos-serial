@@ -838,3 +838,50 @@ def test_fixture_has_no_live_serial_number() -> None:
     raw = load_capture(FIXTURES / "acd16d_prg206_info.hex")
     assert b"S/N 1710" not in raw
     assert b"S/N 0000" in raw
+
+
+def test_display_window_does_not_refresh_foreign_or_empty_pages() -> None:
+    """Next/empty display pages must not republish unrelated cached captions."""
+    display = [
+        frame for frame in parse_buffer(load_capture(FIXTURES / "acd16d_prg206_info.hex")).frames if frame.address == ADDR_DISPLAY
+    ]
+    assert len(display) >= 4
+    pipe = TelemetryPipeline()
+    alone_boiler = [any(obs.key == "boiler_temp" for obs in decode_display_payloads([frame.payload])) for frame in display]
+    idx_with = next(i for i, present in enumerate(alone_boiler) if present)
+    idx_without = next(i for i, present in enumerate(alone_boiler) if i > idx_with and not present)
+    for index in range(idx_without + 1):
+        batch = pipe.decode(display[index], now=float(index))
+        if index == idx_without:
+            assert all(obs.key != "boiler_temp" for obs in batch.observations)
+
+    # Empty page after real traffic emits nothing.
+    empty = decode_frame(
+        encode_frame(
+            sequence=1,
+            kind=KIND_TYPE1,
+            address=ADDR_DISPLAY,
+            payload=b"\x08\x05\x06\x10\x01\x00" + b"\x00" * 20,
+        )
+    )
+    assert pipe.decode(empty, now=99.0).observations == ()
+
+    # Multi-cycle fixture: pages must not emit keys absent from the page itself
+    # unless newly completed by reassembly (strictly more than prior window).
+    pipe2 = TelemetryPipeline()
+    extras: list[tuple[int, str]] = []
+    previous_keys: set[tuple[str, int | None]] = set()
+    window: list[bytes] = []
+    for index, frame in enumerate(display):
+        alone = {(obs.key, obs.channel) for obs in decode_display_payloads([frame.payload])}
+        window.append(frame.payload)
+        if len(window) > 12:
+            del window[:-12]
+        prior = {(obs.key, obs.channel) for obs in decode_display_payloads(window[:-1])} if len(window) > 1 else set()
+        batch = pipe2.decode(frame, now=float(index))
+        for obs in batch.observations:
+            key = (obs.key, obs.channel)
+            if key not in alone and key in prior:
+                extras.append((index, obs.key))
+        previous_keys = {(obs.key, obs.channel) for obs in batch.observations} | previous_keys
+    assert extras == [], extras
