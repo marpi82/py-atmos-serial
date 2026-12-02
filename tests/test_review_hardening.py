@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 import pyatmos_serial.__main__ as cli
+import pyatmos_serial.port as port_mod
 from pyatmos_serial.diagnostics.iter_frames import load_capture
 from pyatmos_serial.diagnostics.trace import trace_frames
 from pyatmos_serial.errors import ProtocolError
 from pyatmos_serial.feed import AtmosSerialFeed, EventBus
-from pyatmos_serial.port import ReplaySource
 from pyatmos_serial.protocol.constants import (
     ADDR_C0_REPLY,
     ADDR_DISPLAY,
@@ -183,7 +183,7 @@ async def test_event_bus_queue_bounds() -> None:
 async def test_feed_republishes_unchanged_values() -> None:
     """Repeated identical readings still publish for HA freshness."""
     raw = (FIXTURES / "wg_c0_room1.bin").read_bytes()
-    source = ReplaySource(raw + raw, chunk_size=len(raw))
+    source = port_mod.ReplaySource(raw + raw, chunk_size=len(raw))
     feed = AtmosSerialFeed(source)
     count = 0
 
@@ -304,8 +304,8 @@ def test_trace_filters_and_cli_trace_address(capsys: pytest.CaptureFixture[str])
 async def test_replay_rejects_bad_chunk_and_read_size() -> None:
     """ReplaySource validates chunk_size and max_bytes."""
     with pytest.raises(ProtocolError, match="chunk size"):
-        ReplaySource(b"\x00", chunk_size=0)
-    source = ReplaySource(b"\x01\x02", chunk_size=2)
+        port_mod.ReplaySource(b"\x00", chunk_size=0)
+    source = port_mod.ReplaySource(b"\x01\x02", chunk_size=2)
     with pytest.raises(ProtocolError, match="read size"):
         await source.read(0)
 
@@ -366,7 +366,7 @@ async def test_session_observations_without_background_loop() -> None:
     from pyatmos_serial.session import AtmosSerialSession
 
     raw = (FIXTURES / "wg_c0_room1.bin").read_bytes()
-    source = ReplaySource(raw, chunk_size=len(raw))
+    source = port_mod.ReplaySource(raw, chunk_size=len(raw))
     session = AtmosSerialSession(source)
     updates: list[ObservationUpdate] = []
 
@@ -466,7 +466,7 @@ def test_unsupported_kind_is_not_crc_failure() -> None:
 
 async def test_replay_source_parks_at_eof_until_close() -> None:
     """Exhausted replay waits for close (or idle timeout) instead of spinning."""
-    source = ReplaySource(b"\x01\x02", chunk_size=2, idle_timeout=30.0)
+    source = port_mod.ReplaySource(b"\x01\x02", chunk_size=2, idle_timeout=30.0)
     assert await source.read(8) == b"\x01\x02"
     task = asyncio.create_task(source.read(8))
     await asyncio.sleep(0.05)
@@ -477,17 +477,17 @@ async def test_replay_source_parks_at_eof_until_close() -> None:
 
 async def test_replay_source_idle_timeout_returns_empty() -> None:
     """At EOF, empty bytes arrive after idle_timeout when close is not called."""
-    source = ReplaySource(b"\x01", chunk_size=1, idle_timeout=0.05)
+    source = port_mod.ReplaySource(b"\x01", chunk_size=1, idle_timeout=0.05)
     assert await source.read(8) == b"\x01"
     assert await asyncio.wait_for(source.read(8), timeout=1) == b""
     with pytest.raises(ProtocolError, match="idle timeout"):
-        ReplaySource(b"\x00", idle_timeout=0)
+        port_mod.ReplaySource(b"\x00", idle_timeout=0)
 
 
 async def test_feed_trims_last_batches() -> None:
     """Feed keeps only the newest decoded batches."""
     raw = (FIXTURES / "wg_c0_room1.bin").read_bytes()
-    source = ReplaySource(raw * 40, chunk_size=len(raw), idle_timeout=0.05)
+    source = port_mod.ReplaySource(raw * 40, chunk_size=len(raw), idle_timeout=0.05)
     feed = AtmosSerialFeed(source)
     for _ in range(40):
         await feed.read_once()
@@ -496,7 +496,7 @@ async def test_feed_trims_last_batches() -> None:
 
 async def test_feed_start_reuses_task_and_stop_without_start() -> None:
     """Second start keeps the same task; stop is safe before start."""
-    source = ReplaySource(b"\x01\x02", chunk_size=2, idle_timeout=0.05)
+    source = port_mod.ReplaySource(b"\x01\x02", chunk_size=2, idle_timeout=0.05)
     feed = AtmosSerialFeed(source)
     await feed.stop()
     first = feed.start()
@@ -524,7 +524,6 @@ async def test_feed_loop_reraises_source_errors() -> None:
 
 async def test_serial_port_open_close_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cover SerialPortSource open/read/close branches without a real device."""
-    from pyatmos_serial.port import SerialPortSource, SerialSettings
 
     class _Fake:
         def __init__(self) -> None:
@@ -538,7 +537,7 @@ async def test_serial_port_open_close_branches(monkeypatch: pytest.MonkeyPatch) 
 
     fake = _Fake()
     monkeypatch.setattr("pyatmos_serial.port._open_port", lambda _settings: fake)
-    source = SerialPortSource(SerialSettings(port="/dev/ttyUSB0"))
+    source = port_mod.SerialPortSource(port_mod.SerialSettings(port="/dev/ttyUSB0"))
     await source.open()
     await source.open()
     assert await source.read(2) == b"\x00\x00"
@@ -549,11 +548,8 @@ async def test_serial_port_open_close_branches(monkeypatch: pytest.MonkeyPatch) 
 
 def test_open_port_validates_and_opens(monkeypatch: pytest.MonkeyPatch) -> None:
     """``_open_port`` rejects an empty port string and opens via pyserial."""
-    import pyatmos_serial.port as port_mod
-    from pyatmos_serial.port import SerialSettings
-
     with pytest.raises(ProtocolError, match="empty"):
-        port_mod._open_port(SerialSettings(port="   "))
+        port_mod._open_port(port_mod.SerialSettings(port="   "))
 
     class _Serial:
         def __init__(self, **kwargs: object) -> None:
@@ -567,8 +563,7 @@ def test_open_port_validates_and_opens(monkeypatch: pytest.MonkeyPatch) -> None:
             return None
 
     monkeypatch.setitem(__import__("sys").modules, "serial", type("m", (), {"Serial": _Serial})())
-    # Re-import path uses `import serial` inside the function — inject via sys.modules.
-    opened = port_mod._open_port(SerialSettings(port="/dev/ttyUSB0"))
+    opened = port_mod._open_port(port_mod.SerialSettings(port="/dev/ttyUSB0"))
     assert opened is not None
 
 
@@ -669,3 +664,46 @@ def test_display_single_page_scan_finds_known_captions() -> None:
     # Full cycle still covers solar_pump / outdoor via assembled record stream.
     all_obs = decode_display_payloads(payloads)
     assert {item.key for item in all_obs} >= {"solar_pump", "outdoor_temp"}
+
+
+def test_snapshot_includes_header_only_frames() -> None:
+    """Empty payloads (type 4/F) still count toward the session snapshot."""
+    from pyatmos_serial.diagnostics.compare import snapshot_session
+
+    typed = decode_frame(encode_frame(sequence=1, kind=KIND_TYPE_F, address=0x10))
+    snap = snapshot_session([typed])
+    assert snap.addresses == frozenset({0x10})
+    assert snap.payload_prefixes == frozenset()
+
+
+def test_parser_feed_empty_chunk() -> None:
+    """Feeding an empty chunk still drains without treating it as overflow."""
+    parser = FrameParser()
+    assert parser.feed(b"") == ()
+    assert parser.discarded_bytes == 0
+
+
+def test_identify_without_length_prefix() -> None:
+    """Identify body that starts with printable ASCII needs no length skip."""
+    frame = decode_frame(
+        encode_frame(
+            sequence=1,
+            kind=KIND_TYPE2,
+            address=ADDR_IDENTIFY_REPLY,
+            payload=b"\x01\x00AC25 PRG\x00",
+        )
+    )
+    batch = decode_identify(frame)
+    assert batch is not None
+    assert "AC25" in str(batch.observations[0].value)
+
+
+def test_pipeline_display_when_per_frame_decode_fails() -> None:
+    """Broken display text still runs the window path when decode_display is None."""
+    # Prefix matches the pipeline gate; terminator is wrong so decode_display returns None.
+    header = bytes([1, 0, 0, 0x14, 0x03, 0, 0, 0xF6, 0x03, 2])
+    payload = b"\x08\x05\x06\x10\x01\x00" + header + b"ABX"
+    frame = decode_frame(encode_frame(sequence=1, kind=KIND_TYPE1, address=ADDR_DISPLAY, payload=payload))
+    batch = TelemetryPipeline().decode(frame)
+    assert batch.unknown is False
+    assert batch.observations == ()

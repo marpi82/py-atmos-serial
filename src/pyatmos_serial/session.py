@@ -52,7 +52,6 @@ class AtmosSerialSession:
         del exc_type, exc, tb
         await self._feed.stop()
 
-    async def observations(self) -> AsyncIterator[ObservationUpdate]:
-        """Yield observation updates as they are published."""
-        async for update in self._feed.bus.subscribe():
-            yield update
+    def observations(self) -> AsyncIterator[ObservationUpdate]:
+        """Return an async iterator of observation updates as they are published."""
+        return self._feed.bus.subscribe()
