@@ -1,14 +1,49 @@
-"""Passive RS485 listener for an ATMOS boiler bus."""
+"""ATMOSNET RS485 bus client (passive listen, diagnostics, optional future write)."""
 
 from __future__ import annotations
 
 import logging
 from importlib.metadata import PackageNotFoundError, version
 
+from pyatmos_serial.diagnostics import (
+    BusStats,
+    FrameTrace,
+    SessionCompare,
+    SessionSnapshot,
+    analyze_capture,
+    compare_sessions,
+    iter_frames,
+    load_capture,
+    snapshot_session,
+    trace_frame,
+    trace_frames,
+)
 from pyatmos_serial.errors import AtmosError, NotOpenError, ProtocolError, ProtocolUnknownError
-from pyatmos_serial.feed import AtmosSerialFeed, ByteSource, EventBus, RegisterUpdate, ValueStore
-from pyatmos_serial.port import SerialPortSource, SerialSettings
-from pyatmos_serial.protocol import CODEC_IMPLEMENTED, BusFrame, decode_frames
+from pyatmos_serial.feed import AtmosSerialFeed, ByteSource, EventBus, ObservationUpdate, ValueStore
+from pyatmos_serial.port import ReplaySource, SerialPortSource, SerialSettings
+from pyatmos_serial.protocol import (
+    ADDR_AC22_ARU30,
+    ADDR_AC25_ARU10,
+    ADDR_BROADCAST,
+    ADDR_C0_REPLY,
+    ADDR_DISPLAY,
+    ADDR_IDENTIFY_REPLY,
+    ADDR_WG1000,
+    CODEC_IMPLEMENTED,
+    SYNC,
+    AtmosnetFrame,
+    BusFrame,
+    FrameParser,
+    ParseReport,
+    decode_frame,
+    decode_frames,
+    encode_frame,
+    half_to_quantity,
+    parse_buffer,
+    quantity_to_half,
+)
+from pyatmos_serial.session import AtmosSerialSession
+from pyatmos_serial.telemetry import Observation, ObservationBatch, PeerInfo, PeerInventory, TelemetryPipeline
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
@@ -19,19 +54,53 @@ except PackageNotFoundError:
     __version__ = "0.0.0"
 
 __all__ = [
+    "ADDR_AC22_ARU30",
+    "ADDR_AC25_ARU10",
+    "ADDR_BROADCAST",
+    "ADDR_C0_REPLY",
+    "ADDR_DISPLAY",
+    "ADDR_IDENTIFY_REPLY",
+    "ADDR_WG1000",
     "CODEC_IMPLEMENTED",
+    "SYNC",
     "AtmosError",
     "AtmosSerialFeed",
+    "AtmosSerialSession",
+    "AtmosnetFrame",
     "BusFrame",
+    "BusStats",
     "ByteSource",
     "EventBus",
+    "FrameParser",
+    "FrameTrace",
     "NotOpenError",
+    "Observation",
+    "ObservationBatch",
+    "ObservationUpdate",
+    "ParseReport",
+    "PeerInfo",
+    "PeerInventory",
     "ProtocolError",
     "ProtocolUnknownError",
-    "RegisterUpdate",
+    "ReplaySource",
     "SerialPortSource",
     "SerialSettings",
+    "SessionCompare",
+    "SessionSnapshot",
+    "TelemetryPipeline",
     "ValueStore",
     "__version__",
+    "analyze_capture",
+    "compare_sessions",
+    "decode_frame",
     "decode_frames",
+    "encode_frame",
+    "half_to_quantity",
+    "iter_frames",
+    "load_capture",
+    "parse_buffer",
+    "quantity_to_half",
+    "snapshot_session",
+    "trace_frame",
+    "trace_frames",
 ]

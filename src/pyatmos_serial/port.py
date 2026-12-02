@@ -1,8 +1,4 @@
-"""Serial port opened for a passive listen.
-
-8N1 is a UART placeholder. Baud rate is required because the bus speed is
-not known yet.
-"""
+"""Serial port opened for a passive ATMOSNET listen."""
 
 from __future__ import annotations
 
@@ -12,6 +8,12 @@ from typing import Protocol, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from pyatmos_serial.errors import NotOpenError, ProtocolError
+from pyatmos_serial.protocol.constants import (
+    DEFAULT_BAUDRATE,
+    DEFAULT_BYTESIZE,
+    DEFAULT_PARITY,
+    DEFAULT_STOPBITS,
+)
 
 
 class _OpenedPort(Protocol):
@@ -27,17 +29,17 @@ class _OpenedPort(Protocol):
 class SerialSettings(BaseModel):
     """How to open the adapter.
 
-    ``bytesize``, ``parity``, and ``stopbits`` default to 8N1 only so the
-    port can be opened. They are not a captured ATMOS setting.
+    Defaults match the observed ATMOSNET profile ``57600 8E1``. Override when
+    the installation differs.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     port: str = Field(min_length=1)
-    baudrate: int = Field(gt=0)
-    bytesize: int = Field(default=8, ge=5, le=8)
-    parity: str = Field(default="N", pattern="^[NEOMS]$")
-    stopbits: int = Field(default=1, ge=1, le=2)
+    baudrate: int = Field(default=DEFAULT_BAUDRATE, gt=0)
+    bytesize: int = Field(default=DEFAULT_BYTESIZE, ge=5, le=8)
+    parity: str = Field(default=DEFAULT_PARITY, pattern="^[NEOMS]$")
+    stopbits: int = Field(default=DEFAULT_STOPBITS, ge=1, le=2)
     timeout: float = Field(default=1.0, gt=0)
 
 
@@ -78,6 +80,38 @@ class SerialPortSource:
         self._port = None
         if port is not None:
             await asyncio.to_thread(port.close)
+
+
+class ReplaySource:
+    """Feed a capture buffer as discrete read chunks (lab / tests)."""
+
+    def __init__(self, data: bytes, *, chunk_size: int = 256) -> None:
+        """Store ``data`` to be returned across :meth:`read` calls."""
+        if chunk_size <= 0:
+            raise ProtocolError("chunk size must be positive")
+        self._data = data
+        self._chunk_size = chunk_size
+        self._offset = 0
+        self._closed = False
+
+    async def read(self, max_bytes: int) -> bytes:
+        """Return the next chunk, or empty bytes when exhausted.
+
+        Args:
+            max_bytes: Maximum bytes to return.
+        """
+        if self._closed or self._offset >= len(self._data):
+            return b""
+        if max_bytes <= 0:
+            raise ProtocolError("read size must be positive")
+        size = min(max_bytes, self._chunk_size, len(self._data) - self._offset)
+        chunk = self._data[self._offset : self._offset + size]
+        self._offset += size
+        return chunk
+
+    async def close(self) -> None:
+        """Mark the replay finished."""
+        self._closed = True
 
 
 def _open_port(settings: SerialSettings) -> _OpenedPort:

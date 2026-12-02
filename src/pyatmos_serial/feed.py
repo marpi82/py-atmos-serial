@@ -1,9 +1,4 @@
-"""Push feed for a passive RS485 listen.
-
-The feed reads bytes and publishes :class:`RegisterUpdate` only after the
-codec returns a frame. Today the codec raises, the loop stays up, and no
-register value is invented.
-"""
+"""Push feed for a passive RS485 listen."""
 
 from __future__ import annotations
 
@@ -12,15 +7,17 @@ import logging
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from typing import Protocol
 
-from pyatmos_serial.errors import ProtocolError, ProtocolUnknownError
-from pyatmos_serial.protocol.frame import BusFrame, decode_frames
+from pyatmos_serial.errors import ProtocolError
+from pyatmos_serial.protocol.frame import AtmosnetFrame, FrameParser
+from pyatmos_serial.telemetry.observation import Observation, ObservationBatch
+from pyatmos_serial.telemetry.pipeline import TelemetryPipeline
 
 logger = logging.getLogger(__name__)
 
-_BUFFER_LIMIT = 4096
+_BUFFER_LIMIT = 8192
 
 
 async def _await_cancelled(task: asyncio.Task[None]) -> None:
@@ -42,44 +39,47 @@ class ByteSource(Protocol):
 
 
 @dataclass(frozen=True)
-class RegisterUpdate:
-    """One raw register value decoded from the bus."""
+class ObservationUpdate:
+    """One observation published on the feed bus.
 
-    register_id: int
-    value: int
-    ts: float = field(default_factory=time.time)
+    Attributes:
+        observation: Decoded value.
+        seq: Monotonic publish sequence assigned by :class:`EventBus`.
+    """
+
+    observation: Observation
     seq: int = 0
 
 
 class EventBus:
-    """Multicast bus for :class:`RegisterUpdate` only."""
+    """Multicast bus for :class:`ObservationUpdate`."""
 
     def __init__(self) -> None:
         """Create an empty subscriber list."""
-        self._subs: list[asyncio.Queue[RegisterUpdate]] = []
+        self._subs: list[asyncio.Queue[ObservationUpdate]] = []
         self._seq = 0
         self._lock = asyncio.Lock()
 
-    async def publish(self, update: RegisterUpdate) -> None:
-        """Publish ``update`` to every current subscriber.
+    async def publish(self, observation: Observation) -> None:
+        """Publish ``observation`` to every current subscriber.
 
         Args:
-            update: The change to broadcast. ``seq`` is assigned here.
+            observation: The decoded value to broadcast.
         """
         async with self._lock:
-            event = replace(update, seq=self._seq)
+            event = ObservationUpdate(observation=observation, seq=self._seq)
             self._seq += 1
             targets = tuple(self._subs)
         for queue in targets:
             await queue.put(event)
 
-    async def subscribe(self) -> AsyncGenerator[RegisterUpdate]:
+    async def subscribe(self) -> AsyncGenerator[ObservationUpdate]:
         """Yield later updates until the consumer is cancelled.
 
         Yields:
-            Register changes published after this call.
+            Observation changes published after this call.
         """
-        queue: asyncio.Queue[RegisterUpdate] = asyncio.Queue()
+        queue: asyncio.Queue[ObservationUpdate] = asyncio.Queue()
         async with self._lock:
             self._subs.append(queue)
         try:
@@ -92,38 +92,44 @@ class EventBus:
 
 
 class ValueStore:
-    """Raw register values observed on the bus."""
+    """Latest observation per ``(key, channel)``."""
 
     def __init__(self) -> None:
         """Start with an empty map."""
-        self._values: dict[int, int] = {}
+        self._values: dict[tuple[str, int | None], Observation] = {}
 
-    def upsert(self, register_id: int, value: int) -> None:
-        """Store ``value`` for ``register_id``.
-
-        Args:
-            register_id: Wire register id, once a codec defines one.
-            value: Raw word from that register.
-        """
-        self._values[register_id] = value
-
-    def get(self, register_id: int) -> int | None:
-        """Return the last raw value, or ``None`` when it was never stored.
+    def upsert(self, observation: Observation) -> bool:
+        """Store ``observation`` when the value changed.
 
         Args:
-            register_id: Wire register id.
+            observation: Decoded sample.
+
+        Returns:
+            ``True`` when the stored value changed.
         """
-        return self._values.get(register_id)
+        key = (observation.key, observation.channel)
+        previous = self._values.get(key)
+        if previous is not None and previous.value == observation.value:
+            return False
+        self._values[key] = observation
+        return True
+
+    def get(self, key: str, channel: int | None = None) -> Observation | None:
+        """Return the last observation for ``key`` / ``channel``."""
+        return self._values.get((key, channel))
 
 
 class AtmosSerialFeed:
-    """Listen on a byte source and publish decoded changes.
+    """Listen on a byte source, parse ATMOSNET, and publish observations.
+
+    Topology-agnostic: missing WG1000 or panels yields fewer observations, not
+    a protocol failure.
 
     Args:
         source: Open byte source. This object does not open the port.
         read_size: Maximum bytes requested from each read.
-        on_bytes: Called with the size of each non-empty chunk, including
-            chunks the codec cannot decode.
+        on_bytes: Called with the size of each non-empty chunk.
+        pipeline: Optional telemetry pipeline (tests / custom decoders).
     """
 
     def __init__(
@@ -132,6 +138,7 @@ class AtmosSerialFeed:
         *,
         read_size: int = 256,
         on_bytes: Callable[[int], None] | None = None,
+        pipeline: TelemetryPipeline | None = None,
     ) -> None:
         """Store the source. Nothing is read until :meth:`read_once` or :meth:`start`."""
         if read_size <= 0:
@@ -139,18 +146,24 @@ class AtmosSerialFeed:
         self._source = source
         self._read_size = read_size
         self._on_bytes = on_bytes
-        self._buffer = bytearray()
-        self._warned = False
+        self._parser = FrameParser()
+        self._pipeline = pipeline if pipeline is not None else TelemetryPipeline()
         self._task: asyncio.Task[None] | None = None
         self.bytes_seen = 0
         self.bus = EventBus()
         self.store = ValueStore()
+        self.last_batches: list[ObservationBatch] = []
+
+    @property
+    def pipeline(self) -> TelemetryPipeline:
+        """Return the telemetry pipeline (peers, unknown payloads)."""
+        return self._pipeline
 
     async def read_once(self) -> int:
-        """Read one chunk and publish any decoded changes.
+        """Read one chunk, parse frames, and publish observation changes.
 
         Returns:
-            How many updates were published. Zero while the codec is unknown.
+            How many observation updates were published.
         """
         chunk = await self._source.read(self._read_size)
         if not chunk:
@@ -158,17 +171,8 @@ class AtmosSerialFeed:
         self.bytes_seen += len(chunk)
         if self._on_bytes is not None:
             self._on_bytes(len(chunk))
-        self._buffer.extend(chunk)
-        try:
-            frames, remainder = decode_frames(bytes(self._buffer))
-        except ProtocolUnknownError:
-            self._trim_buffer()
-            if not self._warned:
-                logger.info("RS485 codec is not implemented; bytes are counted and not decoded")
-                self._warned = True
-            return 0
-        self._buffer = bytearray(remainder)
-        return await self._publish(frames)
+        frames = self._parser.feed(chunk)
+        return await self._handle_frames(frames)
 
     def start(self) -> asyncio.Task[None]:
         """Start the listen loop as a task.
@@ -189,20 +193,20 @@ class AtmosSerialFeed:
             await _await_cancelled(task)
         await self._source.close()
 
-    async def _publish(self, frames: tuple[BusFrame, ...]) -> int:
+    async def _handle_frames(self, frames: tuple[AtmosnetFrame, ...]) -> int:
         published = 0
+        now = time.monotonic()
         for frame in frames:
-            if self.store.get(frame.register_id) == frame.value:
-                continue
-            self.store.upsert(frame.register_id, frame.value)
-            await self.bus.publish(RegisterUpdate(register_id=frame.register_id, value=frame.value))
-            published += 1
+            batch = self._pipeline.decode(frame, now=now)
+            self.last_batches.append(batch)
+            if len(self.last_batches) > 32:
+                del self.last_batches[:-32]
+            for observation in batch.observations:
+                if not self.store.upsert(observation):
+                    continue
+                await self.bus.publish(observation)
+                published += 1
         return published
-
-    def _trim_buffer(self) -> None:
-        extra = len(self._buffer) - _BUFFER_LIMIT
-        if extra > 0:
-            del self._buffer[:extra]
 
     async def _loop(self) -> None:
         try:

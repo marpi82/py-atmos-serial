@@ -3,6 +3,25 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow CalVer from git tags. This file starts at the sketch.
 
+## Unreleased
+
+### Added
+
+- ATMOSNET framing (`EE BB`, CRC-8 / CRC-16), `FrameParser`, encode/decode helpers.
+- Telemetry pipeline with C0→WG, display, `FFC0FF` reply, and identify decoders.
+- Semantic `Observation` / `ObservationUpdate` feed (not HOD register ids or caption ids).
+- Display caption map and on/off text refs (`2007`/`2008`) → engineering observations;
+  multi-frame `decode_display_payloads` for info blocks that span transport frames
+  (caption coverage from AC16D PRG 2.0x captures, including community fixture input).
+- Diagnostics: `analyze_capture`, `BusStats`, `compare_sessions`, CLI module.
+- `ReplaySource` and default UART profile `57600 8E1`.
+- Topology-agnostic peer inventory; unknown-payload hooks for further RE.
+
+### Changed
+
+- Public API shifts from placeholder `RegisterUpdate` to observation batches.
+- Docs describe a topology-agnostic bus client (passive listen first).
+
 ## [2026.9.0a1] - 2026-09-25
 
 ### Added

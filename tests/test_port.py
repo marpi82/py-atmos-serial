@@ -6,7 +6,8 @@ import pytest
 from pydantic import ValidationError
 
 from pyatmos_serial.errors import NotOpenError, ProtocolError
-from pyatmos_serial.port import SerialPortSource, SerialSettings
+from pyatmos_serial.port import ReplaySource, SerialPortSource, SerialSettings
+from pyatmos_serial.protocol.constants import DEFAULT_BAUDRATE, DEFAULT_PARITY
 
 
 class _FakePort:
@@ -21,11 +22,12 @@ class _FakePort:
         self.closed = True
 
 
-def test_settings_require_a_port_and_a_positive_baud() -> None:
-    """Baud is not defaulted, because the bus speed is unknown."""
-    settings = SerialSettings(port="/dev/ttyUSB0", baudrate=9600)
+def test_settings_default_to_observed_atmosnet_uart() -> None:
+    """Defaults match the captured 57600 8E1 profile."""
+    settings = SerialSettings(port="/dev/ttyUSB0")
+    assert settings.baudrate == DEFAULT_BAUDRATE
     assert settings.bytesize == 8
-    assert settings.parity == "N"
+    assert settings.parity == DEFAULT_PARITY
     assert settings.stopbits == 1
     with pytest.raises(ValidationError):
         SerialSettings(port="", baudrate=9600)
@@ -35,7 +37,7 @@ def test_settings_require_a_port_and_a_positive_baud() -> None:
 
 async def test_read_before_open_fails() -> None:
     """The source does not open the device implicitly."""
-    source = SerialPortSource(SerialSettings(port="/dev/ttyUSB0", baudrate=9600))
+    source = SerialPortSource(SerialSettings(port="/dev/ttyUSB0"))
     with pytest.raises(NotOpenError):
         await source.read(8)
 
@@ -44,9 +46,19 @@ async def test_non_positive_read_is_rejected(monkeypatch: pytest.MonkeyPatch) ->
     """A zero-length read is rejected after the port is open."""
     fake = _FakePort()
     monkeypatch.setattr("pyatmos_serial.port._open_port", lambda _settings: fake)
-    source = SerialPortSource(SerialSettings(port="/dev/ttyUSB0", baudrate=9600))
+    source = SerialPortSource(SerialSettings(port="/dev/ttyUSB0"))
     await source.open()
     with pytest.raises(ProtocolError, match="read size"):
         await source.read(0)
     await source.close()
     assert fake.closed
+
+
+async def test_replay_source_yields_chunks() -> None:
+    """Replay feeds capture bytes without a serial device."""
+    source = ReplaySource(b"\x01\x02\x03\x04", chunk_size=2)
+    assert await source.read(8) == b"\x01\x02"
+    assert await source.read(8) == b"\x03\x04"
+    assert await source.read(8) == b""
+    await source.close()
+    assert await source.read(8) == b""

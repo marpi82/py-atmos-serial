@@ -1,0 +1,22 @@
+"""Payload decoders registered by the telemetry pipeline."""
+
+from pyatmos_serial.telemetry.decoders.c0_reply import decode_c0_reply
+from pyatmos_serial.telemetry.decoders.c0_wg import decode_c0_wg
+from pyatmos_serial.telemetry.decoders.display import decode_display, decode_display_payloads
+from pyatmos_serial.telemetry.decoders.identify import decode_identify
+
+DEFAULT_DECODERS = (
+    decode_c0_wg,
+    decode_c0_reply,
+    decode_display,
+    decode_identify,
+)
+
+__all__ = [
+    "DEFAULT_DECODERS",
+    "decode_c0_reply",
+    "decode_c0_wg",
+    "decode_display",
+    "decode_display_payloads",
+    "decode_identify",
+]
