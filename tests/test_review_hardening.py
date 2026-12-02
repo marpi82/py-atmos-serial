@@ -748,6 +748,35 @@ async def test_feed_stop_closes_source_after_task_failure() -> None:
     assert source.closed is True
 
 
+async def test_feed_stop_after_externally_cancelled_task() -> None:
+    """stop() closes the source when the listen task is already cancelled."""
+
+    class IdleSource:
+        def __init__(self) -> None:
+            self.closed = False
+            self._gate = asyncio.Event()
+
+        async def read(self, max_bytes: int) -> bytes:
+            del max_bytes
+            await self._gate.wait()
+            return b""
+
+        async def close(self) -> None:
+            self._gate.set()
+            self.closed = True
+
+    source = IdleSource()
+    feed = AtmosSerialFeed(source)
+    task = feed.start()
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await feed.stop()
+    assert source.closed is True
+    assert task.cancelled() is True
+
+
 def test_c0_reply_skips_zero_half_words() -> None:
     """Compact replies omit missing zero fields like the WG path."""
     # BE temp=0, humid present → humidity only on channel 1.
