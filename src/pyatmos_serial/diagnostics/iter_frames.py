@@ -14,21 +14,29 @@ from pyatmos_serial.telemetry.pipeline import TelemetryPipeline
 
 
 def load_capture(path: str | Path, *, max_bytes: int = DEFAULT_CAPTURE_MAX_BYTES) -> bytes:
-    """Read a raw capture file.
+    """Read a capture file as on-wire bytes.
+
+    Plain ``.bin`` dumps are returned as-is. ASCII hex captures (one frame per
+    line, ``#`` comments allowed — as in community fixtures) are decoded to
+    binary first.
 
     Args:
-        path: Path to a ``.bin`` (or any binary) capture.
+        path: Path to a ``.bin``, ``.hex``, or other capture file.
         max_bytes: Refuse files larger than this many bytes (defense in depth
             for the local diagnostics CLI).
 
     Raises:
-        ProtocolError: The file exceeds ``max_bytes``.
+        ProtocolError: The file exceeds ``max_bytes``, or a hex capture has no
+            frame lines.
     """
     target = Path(path)
     size = target.stat().st_size
     if size > max_bytes:
         raise ProtocolError(f"capture exceeds max_bytes ({size} > {max_bytes})")
-    return target.read_bytes()
+    raw = target.read_bytes()
+    if target.suffix.lower() == ".hex" or _looks_like_hex_text(raw):
+        return _decode_hex_capture(raw)
+    return raw
 
 
 def iter_frames(
@@ -66,3 +74,34 @@ def analyze_capture(
     pipeline = TelemetryPipeline()
     traces = trace_frames(report.frames, pipeline=pipeline if decode else None)
     return report, stats, traces, pipeline
+
+
+def _looks_like_hex_text(raw: bytes) -> bool:
+    if not raw or b"\x00" in raw[:512]:
+        return False
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if len(stripped) >= 16 and all(char in "0123456789abcdefABCDEF" for char in stripped):
+            return True
+    return False
+
+
+def _decode_hex_capture(raw: bytes) -> bytes:
+    out = bytearray()
+    for line in raw.decode("ascii").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            out.extend(bytes.fromhex(stripped))
+        except ValueError as exc:
+            raise ProtocolError(f"invalid hex capture line: {stripped[:32]!r}") from exc
+    if not out:
+        raise ProtocolError("hex capture contains no frame lines")
+    return bytes(out)

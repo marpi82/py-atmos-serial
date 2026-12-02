@@ -25,6 +25,11 @@ Versions follow CalVer from git tags. This file starts at the sketch.
 - Display pages strip page envelopes before multi-frame record reassembly in the pipeline.
 - Stream parser, peer inventory, and capture loaders enforce size caps.
 - `ReplaySource` waits at EOF (idle timeout / `close()`, no busy-loop); unsupported frame kinds are not counted as CRC failures.
+- `load_capture` accepts ASCII hex frame dumps (``#`` comments) as well as raw `.bin`.
+
+### Removed
+
+- Unused public `BusFrame` register-shaped shim; wire frames are `AtmosnetFrame` only.
 
 ## [2026.9.0a1] - 2026-09-25
 

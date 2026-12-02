@@ -15,7 +15,9 @@ class Observation:
 
     Attributes:
         key: Stable name such as ``outdoor_temp`` or ``room_temp``.
-        value: Engineering value (float, int, str, …).
+        value: Engineering value. Most keys use a scalar (``float``, ``int``,
+            ``bool``, ``str``). The ``rtc`` key is the exception: its value is a
+            small ``dict`` of calendar fields from the C0 tag3 block.
         unit: Unit string when applicable (``°C``, ``%``, …).
         channel: Room or circuit index when the key is channel-scoped.
         source_address: 24-bit wire address of the frame that produced this.

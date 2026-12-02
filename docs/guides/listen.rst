@@ -37,3 +37,6 @@ Offline captures
    report, stats, traces, pipeline = analyze_capture("capture.bin")
    print(stats.summary())
    print(pipeline.peers.summary())
+
+Raw ``.bin`` dumps and ASCII hex captures (one frame per line, ``#`` comments
+allowed) both work with ``analyze_capture`` / ``python -m pyatmos_serial``.

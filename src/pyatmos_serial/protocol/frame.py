@@ -182,11 +182,11 @@ class FrameParser:
             if overflow > 0:
                 del self._buffer[:overflow]
                 self.discarded_bytes += overflow
-        return self._drain(complete_only=True)
+        return self._drain()
 
     def finish(self) -> ParseReport:
         """Flush remaining bytes at end-of-stream and return a report."""
-        frames = self._drain(complete_only=True)
+        frames = self._drain()
         truncated = bytes(self._buffer)
         self._buffer.clear()
         return ParseReport(
@@ -196,8 +196,7 @@ class FrameParser:
             truncated_tail=truncated,
         )
 
-    def _drain(self, *, complete_only: bool) -> tuple[AtmosnetFrame, ...]:
-        del complete_only
+    def _drain(self) -> tuple[AtmosnetFrame, ...]:
         out: list[AtmosnetFrame] = []
         while True:
             start = self._buffer.find(SYNC)
@@ -268,15 +267,6 @@ def iter_raw_frames(data: bytes) -> Iterator[AtmosnetFrame]:
         data: Byte stream or capture contents.
     """
     yield from parse_buffer(data).frames
-
-
-# Legacy names used by older call sites / ha-atmos bridge sketches.
-@dataclass(frozen=True)
-class BusFrame:
-    """Deprecated register-shaped placeholder; prefer :class:`AtmosnetFrame`."""
-
-    register_id: int
-    value: int
 
 
 def decode_frames(buffer: bytes) -> tuple[tuple[AtmosnetFrame, ...], bytes]:

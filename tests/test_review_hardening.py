@@ -33,6 +33,7 @@ from pyatmos_serial.protocol.frame import (
     encode_frame,
     expected_frame_size,
     iter_raw_frames,
+    parse_buffer,
 )
 from pyatmos_serial.protocol.half import quantity_to_half
 from pyatmos_serial.telemetry.decoders.c0_reply import decode_c0_reply
@@ -277,12 +278,9 @@ def test_pipeline_unknown_limit_and_display_window() -> None:
     assert pipeline.decode(noise).unknown is True
     assert len(pipeline.unknown_payloads) == 1
 
-    frames = []
-    for line in (FIXTURES / "acd16d_prg206_info.hex").read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#"):
-            frames.append(bytes.fromhex(stripped))
-    display = [decode_frame(raw) for raw in frames if decode_frame(raw).address == ADDR_DISPLAY]
+    display = [
+        frame for frame in parse_buffer(load_capture(FIXTURES / "acd16d_prg206_info.hex")).frames if frame.address == ADDR_DISPLAY
+    ]
     latest: dict[tuple[str, int | None], object] = {}
     for frame in display:
         for obs in pipeline.decode(frame).observations:
@@ -652,12 +650,11 @@ def test_c0_wg_skips_individual_zero_fields() -> None:
 
 def test_display_single_page_scan_finds_known_captions() -> None:
     """Envelope strip + scan recovers captions from one AC16D page."""
-    hex_frames: list[bytes] = []
-    for line in (FIXTURES / "acd16d_prg206_info.hex").read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#"):
-            hex_frames.append(bytes.fromhex(stripped))
-    payloads = [decode_frame(item).payload for item in hex_frames if decode_frame(item).address == ADDR_DISPLAY]
+    payloads = [
+        frame.payload
+        for frame in parse_buffer(load_capture(FIXTURES / "acd16d_prg206_info.hex")).frames
+        if frame.address == ADDR_DISPLAY
+    ]
     # First page alone must still yield captions (scan advances past false positives).
     first = decode_display_payloads([payloads[0]])
     assert {item.key for item in first} >= {"boiler_pump", "buffer_temp"}

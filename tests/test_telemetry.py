@@ -6,23 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from pyatmos_serial.diagnostics.iter_frames import load_capture
 from pyatmos_serial.protocol.constants import ADDR_C0_REPLY, ADDR_DISPLAY, ADDR_WG1000, KIND_TYPE1
 from pyatmos_serial.protocol.frame import decode_frame, encode_frame, parse_buffer
 from pyatmos_serial.telemetry.decoders.display import decode_display_payloads
 from pyatmos_serial.telemetry.pipeline import TelemetryPipeline
 
 FIXTURES = Path(__file__).parent / "fixtures"
-
-
-def _load_hex_frames(path: Path) -> bytes:
-    """Join hex wire frames from a community-style fixture file."""
-    chunks: list[bytes] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        chunks.append(bytes.fromhex(stripped))
-    return b"".join(chunks)
 
 
 def test_c0_wg_outdoor_and_rooms() -> None:
@@ -80,7 +70,7 @@ def test_display_frame_channel_fallback() -> None:
 
 def test_acd16d_info_fixture_captions() -> None:
     """AC16D PRG 2.06 info push yields engineering observations from captions."""
-    report = parse_buffer(_load_hex_frames(FIXTURES / "acd16d_prg206_info.hex"))
+    report = parse_buffer(load_capture(FIXTURES / "acd16d_prg206_info.hex"))
     assert report.crc_failures == 0
     display = [frame for frame in report.frames if frame.address == ADDR_DISPLAY]
     assert len(display) >= 4

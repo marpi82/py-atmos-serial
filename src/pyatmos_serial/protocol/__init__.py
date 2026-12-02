@@ -29,7 +29,6 @@ from pyatmos_serial.protocol.crc import header_crc, payload_crc
 from pyatmos_serial.protocol.frame import (
     CODEC_IMPLEMENTED,
     AtmosnetFrame,
-    BusFrame,
     FrameParser,
     ParseReport,
     decode_frame,
@@ -67,7 +66,6 @@ __all__ = [
     "MAX_PAYLOAD_LEN",
     "SYNC",
     "AtmosnetFrame",
-    "BusFrame",
     "FrameParser",
     "ParseReport",
     "decode_frame",
