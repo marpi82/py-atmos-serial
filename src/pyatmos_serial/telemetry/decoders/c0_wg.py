@@ -105,12 +105,13 @@ def _tag2(data: bytes, address: int, stamp: float) -> Sequence[Observation]:
             )
         return out
     if sub == 5 and len(data) >= 21:
+        # ATMOS channel codes: SF = DHW tank, WF = boiler water (same as display).
         sf, _unused = struct.unpack_from("<HH", data, 2)
         _packed, wf = struct.unpack_from("<HH", data, 17)
         if sf:
-            out.append(Observation("boiler_temp", half_to_quantity(sf), "°C", source_address=address, ts=stamp))
+            out.append(Observation("dhw_temp", half_to_quantity(sf), "°C", source_address=address, ts=stamp))
         if wf:
-            out.append(Observation("dhw_temp", half_to_quantity(wf), "°C", source_address=address, ts=stamp))
+            out.append(Observation("boiler_temp", half_to_quantity(wf), "°C", source_address=address, ts=stamp))
         return out
     return ()
 

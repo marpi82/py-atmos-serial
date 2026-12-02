@@ -42,8 +42,6 @@ class TelemetryPipeline:
             now: Monotonic timestamp.
         """
         self.peers.note_frame(frame, now=now)
-        if frame.kind == KIND_TYPE1 and frame.address == ADDR_DISPLAY and frame.payload.startswith(DISPLAY_PREFIX):
-            return self._decode_display_window(frame, now=now)
         for decoder in self.decoders:
             batch = decoder(frame, now=now)
             if batch is None:
@@ -53,6 +51,9 @@ class TelemetryPipeline:
                     # Identify replies use a shared response address; keep the string on inventory.
                     self.peers.note_identify(frame.address, observation.value, now=now)
             return batch
+        # Built-in multi-frame display window only when no injected decoder claimed the frame.
+        if frame.kind == KIND_TYPE1 and frame.address == ADDR_DISPLAY and frame.payload.startswith(DISPLAY_PREFIX):
+            return self._decode_display_window(frame, now=now)
         self._note_unknown(frame)
         return ObservationBatch(
             frame_address=frame.address,
@@ -62,22 +63,43 @@ class TelemetryPipeline:
         )
 
     def _decode_display_window(self, frame: AtmosnetFrame, *, now: float | None) -> ObservationBatch:
+        previous = list(self._display_payloads)
         self._display_payloads.append(frame.payload)
         if len(self._display_payloads) > _DISPLAY_WINDOW:
             del self._display_payloads[:-_DISPLAY_WINDOW]
         latest: dict[tuple[str, int | None], Observation] = {}
-        # Structured per-frame records (pin / function codes) plus caption scan
-        # over the recent window (lines that straddle transport frames).
+        # Structured pin / function codes from the current page only.
         per_frame = decode_display(frame, now=now)
         if per_frame is not None:
             for observation in per_frame.observations:
                 latest[(observation.key, observation.channel)] = observation
+        # Caption scan: emit lines present on this page, newly completed by joining
+        # with prior pages, or whose value changed through reassembly — never
+        # republish untouched cached captions with a fresh timestamp.
+        prior_values = {
+            (observation.key, observation.channel): observation.value
+            for observation in decode_display_payloads(
+                previous,
+                source_address=frame.address,
+                now=now,
+            )
+        }
+        current_keys = {
+            (observation.key, observation.channel)
+            for observation in decode_display_payloads(
+                [frame.payload],
+                source_address=frame.address,
+                now=now,
+            )
+        }
         for observation in decode_display_payloads(
             self._display_payloads,
             source_address=frame.address,
             now=now,
         ):
-            latest[(observation.key, observation.channel)] = observation
+            key = (observation.key, observation.channel)
+            if key in current_keys or key not in prior_values or prior_values[key] != observation.value:
+                latest[key] = observation
         return ObservationBatch(
             frame_address=frame.address,
             frame_kind=frame.kind,

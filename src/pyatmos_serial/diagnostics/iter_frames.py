@@ -87,7 +87,8 @@ def _looks_like_hex_text(raw: bytes) -> bool:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if len(stripped) >= 16 and all(char in "0123456789abcdefABCDEF" for char in stripped):
+        compact = "".join(stripped.split())
+        if len(compact) >= 16 and all(char in "0123456789abcdefABCDEF" for char in compact):
             return True
     return False
 

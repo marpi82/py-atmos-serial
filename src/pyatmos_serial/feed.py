@@ -198,13 +198,25 @@ class AtmosSerialFeed:
         return self._task
 
     async def stop(self) -> None:
-        """Cancel the listen loop and close the source."""
+        """Cancel the listen loop and close the source.
+
+        The source is always closed, even when the background task already
+        failed; any task exception is re-raised after close.
+        """
         task = self._task
         self._task = None
-        if task is not None:
-            task.cancel()
-            await _await_cancelled(task)
-        await self._source.close()
+        error: BaseException | None = None
+        try:
+            if task is not None:
+                if not task.done():
+                    task.cancel()
+                    await _await_cancelled(task)
+                elif not task.cancelled():
+                    error = task.exception()
+        finally:
+            await self._source.close()
+        if error is not None:
+            raise error
 
     async def _handle_frames(self, frames: tuple[AtmosnetFrame, ...]) -> int:
         published = 0

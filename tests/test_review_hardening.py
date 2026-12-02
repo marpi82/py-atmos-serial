@@ -27,6 +27,7 @@ from pyatmos_serial.protocol.constants import (
 )
 from pyatmos_serial.protocol.crc import header_crc, payload_crc
 from pyatmos_serial.protocol.frame import (
+    AtmosnetFrame,
     FrameParser,
     decode_frame,
     decode_frames,
@@ -49,7 +50,7 @@ from pyatmos_serial.telemetry.decoders.display import (
     decode_display_payloads,
 )
 from pyatmos_serial.telemetry.decoders.identify import decode_identify
-from pyatmos_serial.telemetry.observation import Observation
+from pyatmos_serial.telemetry.observation import Observation, ObservationBatch
 from pyatmos_serial.telemetry.peers import PeerInventory
 from pyatmos_serial.telemetry.pipeline import TelemetryPipeline
 
@@ -186,21 +187,22 @@ async def test_feed_republishes_unchanged_values() -> None:
     raw = (FIXTURES / "wg_c0_room1.bin").read_bytes()
     source = port_mod.ReplaySource(raw + raw, chunk_size=len(raw))
     feed = AtmosSerialFeed(source)
-    count = 0
+    room_temp_pubs = 0
 
     async def collect() -> None:
-        nonlocal count
-        async for _update in feed.bus.subscribe():
-            count += 1
-            if count >= 2:
-                return
+        nonlocal room_temp_pubs
+        async for update in feed.bus.subscribe():
+            if update.observation.key == "room_temp" and update.observation.channel == 1:
+                room_temp_pubs += 1
+                if room_temp_pubs >= 2:
+                    return
 
     collector = asyncio.create_task(collect())
     await asyncio.sleep(0)
     await feed.read_once()
     await feed.read_once()
     await asyncio.wait_for(collector, timeout=1)
-    assert count >= 2
+    assert room_temp_pubs >= 2
     assert feed.store.get("room_temp", 1) is not None
 
 
@@ -613,10 +615,11 @@ def test_c0_wg_skips_individual_zero_fields() -> None:
     assert "outdoor_temp" not in keys
     assert "outdoor_temp_min" not in keys
     assert "outdoor_temp_max" in keys
-    assert "boiler_temp" not in keys
-    assert "dhw_temp" in keys
+    # WF-only → boiler water; SF missing → no DHW.
+    assert "dhw_temp" not in keys
+    assert "boiler_temp" in keys
 
-    # sf present, wf missing (covers the remaining boiler branch).
+    # SF present, WF missing (SF = DHW tank).
     sf = quantity_to_half(58.0).to_bytes(2, "little")
     boiler_sf_only = bytes([2, 24, 5, 0x0B]) + sf + b"\x00\x00" + bytes(11) + b"\x00\x00" + b"\x00\x00" + b"\x00"
     sf_batch = decode_c0_wg(
@@ -630,7 +633,7 @@ def test_c0_wg_skips_individual_zero_fields() -> None:
         )
     )
     assert sf_batch is not None
-    assert {obs.key for obs in sf_batch.observations} == {"boiler_temp"}
+    assert {obs.key for obs in sf_batch.observations} == {"dhw_temp"}
 
     # Explicit false branches for setpoints and boiler/DHW when everything is zero.
     zero_room = bytes([2, 23, 1, 0]) + bytes(20)
@@ -704,3 +707,134 @@ def test_pipeline_display_when_per_frame_decode_fails() -> None:
     batch = TelemetryPipeline().decode(frame)
     assert batch.unknown is False
     assert batch.observations == ()
+
+
+def test_parse_buffer_keeps_frames_beyond_parser_limit() -> None:
+    """Offline parse feeds large captures in chunks instead of trimming the head."""
+    from pyatmos_serial.protocol.constants import DEFAULT_PARSER_BUFFER_LIMIT
+
+    unit = encode_frame(sequence=1, kind=KIND_TYPE1, address=0x10, payload=b"\xaa" * 200)
+    repeats = (DEFAULT_PARSER_BUFFER_LIMIT // len(unit)) + 5
+    report = parse_buffer(unit * repeats)
+    assert len(report.frames) == repeats
+    assert report.discarded_bytes == 0
+
+
+async def test_feed_stop_closes_source_after_task_failure() -> None:
+    """A failed listen task still closes the byte source from stop()."""
+
+    class BoomSource:
+        def __init__(self) -> None:
+            self.closed = False
+            self._once = False
+
+        async def read(self, max_bytes: int) -> bytes:
+            del max_bytes
+            if not self._once:
+                self._once = True
+                return encode_frame(sequence=1, kind=KIND_TYPE1, address=ADDR_WG1000, payload=b"\xc0\x00")
+            raise RuntimeError("bus died")
+
+        async def close(self) -> None:
+            self.closed = True
+
+    source = BoomSource()
+    feed = AtmosSerialFeed(source)
+    task = feed.start()
+    with pytest.raises(RuntimeError, match="bus died"):
+        await asyncio.wait_for(task, timeout=1)
+    with pytest.raises(RuntimeError, match="bus died"):
+        await feed.stop()
+    assert source.closed is True
+
+
+def test_c0_reply_skips_zero_half_words() -> None:
+    """Compact replies omit missing zero fields like the WG path."""
+    # BE temp=0, humid present → humidity only on channel 1.
+    humid = quantity_to_half(40.0).to_bytes(2, "big")
+    frame = decode_frame(
+        encode_frame(
+            sequence=1,
+            kind=KIND_TYPE2,
+            address=ADDR_C0_REPLY,
+            payload=b"\x00\x0b\x00\x00" + b"\x00\x00" + humid,
+        )
+    )
+    batch = decode_c0_reply(frame)
+    assert batch is not None
+    assert {obs.key for obs in batch.observations} == {"room_humidity"}
+    # Both zero → None.
+    empty = decode_c0_reply(
+        decode_frame(
+            encode_frame(
+                sequence=1,
+                kind=KIND_TYPE2,
+                address=ADDR_C0_REPLY,
+                payload=b"\x00\x0b\x00\x00\x00\x00\x00\x00",
+            )
+        )
+    )
+    assert empty is None
+
+
+def test_display_number_parsing_helpers() -> None:
+    """Dot decimals and missing current readings before '/' parse correctly."""
+    assert _number_in_field("26.3 °C", 0) == pytest.approx(26.3)
+    assert _number_in_field("--- / 21,0", 0) is None
+    assert _number_in_field("---/21,0", 1) == pytest.approx(21.0)
+
+
+def test_display_vf_fallback_uses_flow_channels() -> None:
+    """VF1/VF2 fallbacks publish flow_temp with channels 1 and 2."""
+    # Minimal pin-code record: title unmapped, first=VF1 (0x062A=1578), body with °C.
+    # Use decode_display_payloads path via synthetic assembled region is heavy; call _line_observations.
+    from pyatmos_serial.telemetry.decoders.display import _line_observations
+
+    vf1 = _line_observations(
+        b"38,0 \x60C",
+        caption=9999,
+        first=0x062A,
+        second=1614,
+        group=1,
+        address=ADDR_DISPLAY,
+        stamp=0.0,
+    )
+    assert len(vf1) == 1
+    assert vf1[0].key == "flow_temp"
+    assert vf1[0].channel == 1
+    vf2 = _line_observations(
+        b"36,5 \x60C",
+        caption=9999,
+        first=0x062B,
+        second=1614,
+        group=1,
+        address=ADDR_DISPLAY,
+        stamp=0.0,
+    )
+    assert vf2[0].key == "flow_temp"
+    assert vf2[0].channel == 2
+
+
+def test_pipeline_prefers_injected_display_decoder() -> None:
+    """Registered decoders run before the built-in display window."""
+
+    def claim_display(frame: AtmosnetFrame, *, now: float | None = None) -> ObservationBatch | None:
+        del now
+        if frame.address != ADDR_DISPLAY:
+            return None
+        return ObservationBatch(
+            frame_address=frame.address,
+            frame_kind=frame.kind,
+            observations=(Observation("custom_display", True, source_address=frame.address),),
+        )
+
+    raw = (FIXTURES / "display_frame.bin").read_bytes()
+    batch = TelemetryPipeline(decoders=(claim_display,)).decode(decode_frame(raw))
+    assert [obs.key for obs in batch.observations] == ["custom_display"]
+
+
+def test_fixture_has_no_live_serial_number() -> None:
+    """AC16D hex fixture keeps S/N anonymized."""
+    raw = load_capture(FIXTURES / "acd16d_prg206_info.hex")
+    assert b"S/N 1710" not in raw
+    assert b"S/N 0000" in raw

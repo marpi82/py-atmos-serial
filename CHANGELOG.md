@@ -26,6 +26,10 @@ Versions follow CalVer from git tags. This file starts at the sketch.
 - Stream parser, peer inventory, and capture loaders enforce size caps.
 - `ReplaySource` waits at EOF (idle timeout / `close()`, no busy-loop); unsupported frame kinds are not counted as CRC failures.
 - `load_capture` accepts ASCII hex frame dumps (``#`` comments) as well as raw `.bin`.
+- `parse_buffer` feeds large captures in bounded chunks (no head trim under the parser limit).
+- Display WF/SF fallbacks match ATMOS channel meaning (WF=boiler water, SF=DHW); VF1/VF2 use `flow_temp` channels 1/2.
+- Compact C0 replies omit wire-zero room fields; feed `stop()` always closes the source.
+- Display pipeline prefers injected decoders and avoids republishing cached captions as fresh.
 
 ### Removed
 

@@ -17,7 +17,8 @@ def decode_c0_reply(frame: AtmosnetFrame, *, now: float | None = None) -> Observ
     - ``00 0B …`` with BE16 temp/humidity → room channel 1 (AC25 / ARU10 path)
     - ``02 03 …`` with LE16 temp/humidity → room channel 2 (AC22 / ARU30 path)
 
-    A lone ACK ``00`` without measurements returns ``None``.
+    Wire zero means missing (same rule as the C0→WG path). A lone ACK ``00``
+    without measurements returns ``None``.
 
     Args:
         frame: Validated ATMOSNET frame.
@@ -30,55 +31,67 @@ def decode_c0_reply(frame: AtmosnetFrame, *, now: float | None = None) -> Observ
     if len(payload) >= 8 and payload[:2] == b"\x00\x0b":
         temp = int.from_bytes(payload[4:6], "big")
         humid = int.from_bytes(payload[6:8], "big")
-        return ObservationBatch(
-            frame_address=frame.address,
-            frame_kind=frame.kind,
-            observations=(
-                Observation(
-                    "room_temp",
-                    half_to_quantity(temp),
-                    "°C",
-                    channel=1,
-                    source_address=frame.address,
-                    ts=stamp,
-                    raw_fields={"reply": "ac25_short"},
-                ),
-                Observation(
-                    "room_humidity",
-                    half_to_quantity(humid),
-                    "%",
-                    channel=1,
-                    source_address=frame.address,
-                    ts=stamp,
-                    raw_fields={"reply": "ac25_short"},
-                ),
-            ),
+        return _room_batch(
+            frame,
+            stamp=stamp,
+            channel=1,
+            temp=temp,
+            humid=humid,
+            reply="ac25_short",
         )
     if len(payload) >= 6 and payload[:2] == b"\x02\x03":
         temp = int.from_bytes(payload[2:4], "little")
         humid = int.from_bytes(payload[4:6], "little")
-        return ObservationBatch(
-            frame_address=frame.address,
-            frame_kind=frame.kind,
-            observations=(
-                Observation(
-                    "room_temp",
-                    half_to_quantity(temp),
-                    "°C",
-                    channel=2,
-                    source_address=frame.address,
-                    ts=stamp,
-                    raw_fields={"reply": "ac22_short"},
-                ),
-                Observation(
-                    "room_humidity",
-                    half_to_quantity(humid),
-                    "%",
-                    channel=2,
-                    source_address=frame.address,
-                    ts=stamp,
-                    raw_fields={"reply": "ac22_short"},
-                ),
-            ),
+        return _room_batch(
+            frame,
+            stamp=stamp,
+            channel=2,
+            temp=temp,
+            humid=humid,
+            reply="ac22_short",
         )
     return None
+
+
+def _room_batch(
+    frame: AtmosnetFrame,
+    *,
+    stamp: float,
+    channel: int,
+    temp: int,
+    humid: int,
+    reply: str,
+) -> ObservationBatch | None:
+    observations: list[Observation] = []
+    raw = {"reply": reply}
+    if temp:
+        observations.append(
+            Observation(
+                "room_temp",
+                half_to_quantity(temp),
+                "°C",
+                channel=channel,
+                source_address=frame.address,
+                ts=stamp,
+                raw_fields=raw,
+            )
+        )
+    if humid:
+        observations.append(
+            Observation(
+                "room_humidity",
+                half_to_quantity(humid),
+                "%",
+                channel=channel,
+                source_address=frame.address,
+                ts=stamp,
+                raw_fields=raw,
+            )
+        )
+    if not observations:
+        return None
+    return ObservationBatch(
+        frame_address=frame.address,
+        frame_kind=frame.kind,
+        observations=tuple(observations),
+    )

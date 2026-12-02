@@ -246,14 +246,21 @@ class FrameParser:
 def parse_buffer(data: bytes) -> ParseReport:
     """Parse a complete buffer (capture file) and return frames plus stats.
 
+    Large captures are fed in bounded chunks so the stream parser never trims
+    away the start of a valid dump under :data:`DEFAULT_PARSER_BUFFER_LIMIT`.
+
     Args:
         data: Entire capture or chunk.
     """
     parser = FrameParser()
-    frames = parser.feed(data)
+    # Keep headroom for one max-sized partial frame between chunks.
+    step = DEFAULT_PARSER_BUFFER_LIMIT - MAX_FRAME_BYTES
+    frames: list[AtmosnetFrame] = []
+    for offset in range(0, len(data), step):
+        frames.extend(parser.feed(data[offset : offset + step]))
     report = parser.finish()
     return ParseReport(
-        frames=frames + report.frames,
+        frames=tuple(frames) + report.frames,
         discarded_bytes=report.discarded_bytes,
         crc_failures=report.crc_failures,
         truncated_tail=report.truncated_tail,

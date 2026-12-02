@@ -67,7 +67,18 @@ def test_c0_wg_rtc_and_boiler_slots() -> None:
     payload = b"\xc0\x00\x01\x00\x00\x00" + rtc + tag2
     frame = decode_frame(encode_frame(sequence=1, kind=KIND_TYPE1, address=ADDR_WG1000, payload=payload))
     batch = TelemetryPipeline().decode(frame)
-    keys = {obs.key for obs in batch.observations}
-    assert "rtc" in keys
-    assert "boiler_temp" in keys
-    assert "dhw_temp" in keys
+    by_key = {obs.key: obs.value for obs in batch.observations}
+    assert "rtc" in by_key
+    assert by_key["dhw_temp"] == pytest.approx(58.8)  # SF channel
+    assert by_key["boiler_temp"] == pytest.approx(45.0)  # WF channel
+
+
+def test_c0_wg_rooms_fixture_rtc_and_boiler() -> None:
+    """Captured ``wg_c0_rooms.bin`` exercises RTC + SF/WF offsets."""
+    frame = decode_frame((FIXTURES / "wg_c0_rooms.bin").read_bytes())
+    batch = TelemetryPipeline().decode(frame)
+    by_key = {obs.key: obs.value for obs in batch.observations}
+    assert isinstance(by_key["rtc"], dict)
+    assert by_key["rtc"]["year"] == 2026
+    assert by_key["dhw_temp"] == pytest.approx(58.9)
+    assert by_key["boiler_temp"] == pytest.approx(45.0)

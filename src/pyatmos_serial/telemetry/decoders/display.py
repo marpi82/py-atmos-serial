@@ -19,7 +19,7 @@ from pyatmos_serial.telemetry.observation import Observation, ObservationBatch
 
 _RECORD_HEADER = struct.Struct("<BBBHHHB")
 _TEMPERATURE = re.compile(r"\s*([+-]?\d+(?:[,.]\d+)?)\s*(?:°C)?\s*")
-_NUMBER = re.compile(r"-?\d+(?:,\d+)?")
+_NUMBER = re.compile(r"-?\d+(?:[,.]\d+)?")
 
 _TXT_OFF = 2007
 _TXT_ON = 2008
@@ -61,19 +61,20 @@ _CHANNELS = dict(
         strict=True,
     )
 )
-_KEY_FOR_CHANNEL = {
-    "AF": "outdoor_temp",
-    "WF": "dhw_temp",
-    "SF": "boiler_temp",
-    "VF1": "flow_temp",
-    "VF2": "flow_temp_2",
-    "AGF": "flue_temp",
-    "PF": "buffer_temp",
-    "VI1": "aux_temp_1",
-    "VI2": "aux_temp_2",
-    "VI3": "aux_temp_3",
-    "VI4": "aux_temp_4",
-    "VI5": "aux_temp_5",
+# ATMOS channel codes: WF = boiler water, SF = DHW tank (matches captions 1091/1080).
+_KEY_FOR_CHANNEL: dict[str, tuple[str, int | None]] = {
+    "AF": ("outdoor_temp", None),
+    "WF": ("boiler_temp", None),
+    "SF": ("dhw_temp", None),
+    "VF1": ("flow_temp", 1),
+    "VF2": ("flow_temp", 2),
+    "AGF": ("flue_temp", None),
+    "PF": ("buffer_temp", None),
+    "VI1": ("aux_temp_1", None),
+    "VI2": ("aux_temp_2", None),
+    "VI3": ("aux_temp_3", None),
+    "VI4": ("aux_temp_4", None),
+    "VI5": ("aux_temp_5", None),
 }
 
 
@@ -318,12 +319,13 @@ def _line_observations(
     values = [float(part.group(1).replace(",", ".")) for part in parts if part is not None]
     if len(values) != 1:
         return ()
-    key = _KEY_FOR_CHANNEL[channel_name]
+    key, channel = _KEY_FOR_CHANNEL[channel_name]
     return (
         Observation(
             key,
             values[0],
             "°C",
+            channel=channel,
             source_address=address,
             ts=stamp,
             raw_fields={**raw, "display_channel": channel_name},
@@ -332,10 +334,9 @@ def _line_observations(
 
 
 def _number_in_field(text: str, field: int) -> float | None:
-    parts = text.split(" / ")
-    if field >= len(parts):
-        # Also accept a bare "/" without spaces (some firmware builds).
-        parts = [part.strip() for part in text.split("/")]
+    # Always split on "/" so a missing current reading (``--- / 21,0``) does not
+    # fall through to the setpoint when ``field == 0``.
+    parts = [part.strip() for part in text.split("/")]
     if field >= len(parts):
         return None
     match = _NUMBER.search(parts[field])

@@ -118,3 +118,16 @@ def test_load_capture_empty_file_is_raw(tmp_path: Path) -> None:
     path = tmp_path / "empty.bin"
     path.write_bytes(b"")
     assert load_capture(path) == b""
+
+
+def test_load_capture_sniffs_space_separated_hex(tmp_path: Path) -> None:
+    """Space-separated hex dumps are sniffed the same as compact lines."""
+    frame_line = next(
+        line.strip()
+        for line in (FIXTURES / "acd16d_prg206_info.hex").read_text(encoding="ascii").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    )
+    spaced = " ".join(frame_line[i : i + 2] for i in range(0, len(frame_line), 2))
+    path = tmp_path / "spaced.cap"
+    path.write_text(spaced + "\n", encoding="ascii")
+    assert load_capture(path).startswith(b"\xee\xbb")

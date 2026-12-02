@@ -2,9 +2,9 @@ Architecture
 ============
 
 ``py-atmos-serial`` is an ATMOSNET **bus client**. It listens on RS485 (or a
-capture / TCP tap), validates frames, and turns known payloads into semantic
-observations. It does not require a WG1000 gateway or any particular panel on
-the wire.
+capture replay via ``ReplaySource``), validates frames, and turns known
+payloads into semantic observations. It does not require a WG1000 gateway or
+any particular panel on the wire.
 
 Package boundaries
 ------------------
