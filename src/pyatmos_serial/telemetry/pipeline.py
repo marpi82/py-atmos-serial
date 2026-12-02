@@ -5,12 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from pyatmos_serial.protocol.constants import ADDR_DISPLAY, DISPLAY_PREFIX, KIND_TYPE1
 from pyatmos_serial.protocol.frame import AtmosnetFrame
 from pyatmos_serial.telemetry.decoders import DEFAULT_DECODERS
-from pyatmos_serial.telemetry.observation import ObservationBatch
+from pyatmos_serial.telemetry.decoders.display import decode_display, decode_display_payloads
+from pyatmos_serial.telemetry.observation import Observation, ObservationBatch
 from pyatmos_serial.telemetry.peers import PeerInventory
 
 Decoder = Callable[..., ObservationBatch | None]
+
+_DISPLAY_WINDOW = 12
 
 
 @dataclass
@@ -19,12 +23,16 @@ class TelemetryPipeline:
 
     Missing peers or unmatched families are not errors. An unmatched frame
     is recorded for diagnostics via :attr:`unknown_payloads`.
+
+    Consecutive display / info pages on ``000010`` are buffered and decoded
+    together so caption lines that straddle transport frames still surface.
     """
 
     decoders: Sequence[Decoder] = DEFAULT_DECODERS
     peers: PeerInventory = field(default_factory=PeerInventory)
     unknown_payloads: list[dict[str, object]] = field(default_factory=list)
     _unknown_limit: int = 64
+    _display_payloads: list[bytes] = field(default_factory=list)
 
     def decode(self, frame: AtmosnetFrame, *, now: float | None = None) -> ObservationBatch:
         """Decode ``frame`` and update peer inventory.
@@ -34,6 +42,8 @@ class TelemetryPipeline:
             now: Monotonic timestamp.
         """
         self.peers.note_frame(frame, now=now)
+        if frame.kind == KIND_TYPE1 and frame.address == ADDR_DISPLAY and frame.payload.startswith(DISPLAY_PREFIX):
+            return self._decode_display_window(frame, now=now)
         for decoder in self.decoders:
             batch = decoder(frame, now=now)
             if batch is None:
@@ -49,6 +59,30 @@ class TelemetryPipeline:
             frame_kind=frame.kind,
             observations=(),
             unknown=True,
+        )
+
+    def _decode_display_window(self, frame: AtmosnetFrame, *, now: float | None) -> ObservationBatch:
+        self._display_payloads.append(frame.payload)
+        if len(self._display_payloads) > _DISPLAY_WINDOW:
+            del self._display_payloads[:-_DISPLAY_WINDOW]
+        latest: dict[tuple[str, int | None], Observation] = {}
+        # Structured per-frame records (pin / function codes) plus caption scan
+        # over the recent window (lines that straddle transport frames).
+        per_frame = decode_display(frame, now=now)
+        if per_frame is not None:
+            for observation in per_frame.observations:
+                latest[(observation.key, observation.channel)] = observation
+        for observation in decode_display_payloads(
+            self._display_payloads,
+            source_address=frame.address,
+            now=now,
+        ):
+            latest[(observation.key, observation.channel)] = observation
+        return ObservationBatch(
+            frame_address=frame.address,
+            frame_kind=frame.kind,
+            observations=tuple(latest.values()),
+            unknown=False,
         )
 
     def _note_unknown(self, frame: AtmosnetFrame) -> None:

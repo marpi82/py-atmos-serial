@@ -286,9 +286,7 @@ def _line_observations(
     values = [float(part.group(1).replace(",", ".")) for part in parts if part is not None]
     if len(values) != 1:
         return ()
-    key = _KEY_FOR_CHANNEL.get(channel_name)
-    if key is None:
-        return ()
+    key = _KEY_FOR_CHANNEL[channel_name]
     return (
         Observation(
             key,

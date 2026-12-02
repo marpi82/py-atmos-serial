@@ -7,10 +7,13 @@ from dataclasses import dataclass
 
 from pyatmos_serial.errors import ProtocolError
 from pyatmos_serial.protocol.constants import (
+    DEFAULT_PARSER_BUFFER_LIMIT,
     KIND_TYPE1,
     KIND_TYPE2,
     KIND_TYPE4,
     KIND_TYPE_F,
+    MAX_FRAME_BYTES,
+    MAX_PAYLOAD_LEN,
     SYNC,
 )
 from pyatmos_serial.protocol.crc import header_crc, payload_crc
@@ -72,6 +75,7 @@ def expected_frame_size(header: bytes) -> int:
         raise ProtocolError("ATMOSNET header CRC mismatch")
     kind = header[2] & 0x0F
     if kind in (KIND_TYPE1, KIND_TYPE2):
+        # header[6] is one byte, so size is at most MAX_FRAME_BYTES (266).
         return 11 + header[6]
     if kind in (KIND_TYPE4, KIND_TYPE_F):
         return 8
@@ -126,14 +130,13 @@ def encode_frame(*, sequence: int, kind: int, address: int, payload: bytes = b""
         return SYNC + head + bytes([header_crc(head)])
     if kind not in (KIND_TYPE1, KIND_TYPE2):
         raise ProtocolError(f"unsupported ATMOSNET frame kind {kind:#x}")
-    if len(payload) > 256:
+    if len(payload) > MAX_PAYLOAD_LEN:
         raise ProtocolError("ATMOSNET payload is too long")
-    # Wire length field is len(payload) - 1 for type 1/2 (matches lab captures).
-    length_field = (len(payload) - 1) & 0xFF if payload else 0xFF
-    if payload and length_field != len(payload) - 1:
-        raise ProtocolError("ATMOSNET payload length does not fit the length byte")
     if not payload:
         raise ProtocolError("type 1/2 frames need a payload")
+    # Wire length field is len(payload) - 1 for type 1/2 (matches lab captures).
+    # MAX_PAYLOAD_LEN keeps this within one byte.
+    length_field = len(payload) - 1
     head = bytes([(sequence << 4) | kind]) + address.to_bytes(3, "big") + bytes([length_field])
     body = SYNC + head + bytes([header_crc(head)]) + payload + payload_crc(payload).to_bytes(2, "big")
     return body
@@ -143,12 +146,21 @@ class FrameParser:
     """Stateful ATMOSNET stream parser.
 
     Retains a partial frame across feeds. Corrupt bytes are discarded during
-    resynchronization. Missing peers or empty traffic are not errors.
+    resynchronization. Missing peers or empty traffic are not errors. The
+    internal buffer is capped so a stuck resync cannot grow without bound.
     """
 
-    def __init__(self) -> None:
-        """Start with an empty buffer and zero counters."""
+    def __init__(self, *, max_buffer_bytes: int = DEFAULT_PARSER_BUFFER_LIMIT) -> None:
+        """Start with an empty buffer and zero counters.
+
+        Args:
+            max_buffer_bytes: Soft cap on buffered bytes; excess input is dropped
+                from the front after counting it as discarded.
+        """
+        if max_buffer_bytes < MAX_FRAME_BYTES:
+            raise ProtocolError("parser buffer limit must fit at least one ATMOSNET frame")
         self._buffer = bytearray()
+        self._max_buffer_bytes = max_buffer_bytes
         self.discarded_bytes = 0
         self.crc_failures = 0
 
@@ -166,6 +178,10 @@ class FrameParser:
         """
         if data:
             self._buffer.extend(data)
+            overflow = len(self._buffer) - self._max_buffer_bytes
+            if overflow > 0:
+                del self._buffer[:overflow]
+                self.discarded_bytes += overflow
         return self._drain(complete_only=True)
 
     def finish(self) -> ParseReport:

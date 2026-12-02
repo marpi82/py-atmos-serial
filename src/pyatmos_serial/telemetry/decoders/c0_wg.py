@@ -57,13 +57,13 @@ def _tag2(data: bytes, address: int, stamp: float) -> Sequence[Observation]:
     out: list[Observation] = []
     if sub == 0 and len(data) >= 9:
         af, af_min, af_max = struct.unpack_from("<HHH", data, 3)
-        out.extend(
-            (
-                Observation("outdoor_temp", half_to_quantity(af), "°C", source_address=address, ts=stamp),
-                Observation("outdoor_temp_min", half_to_quantity(af_min), "°C", source_address=address, ts=stamp),
-                Observation("outdoor_temp_max", half_to_quantity(af_max), "°C", source_address=address, ts=stamp),
-            )
-        )
+        # Wire zero means "missing" on this strip (same rule as room temp/humidity).
+        if af:
+            out.append(Observation("outdoor_temp", half_to_quantity(af), "°C", source_address=address, ts=stamp))
+        if af_min:
+            out.append(Observation("outdoor_temp_min", half_to_quantity(af_min), "°C", source_address=address, ts=stamp))
+        if af_max:
+            out.append(Observation("outdoor_temp_max", half_to_quantity(af_max), "°C", source_address=address, ts=stamp))
         return out
     if 1 <= sub <= 4 and len(data) >= 21:
         temp, humid = struct.unpack_from("<HH", data, 2)
@@ -81,26 +81,28 @@ def _tag2(data: bytes, address: int, stamp: float) -> Sequence[Observation]:
                     ts=stamp,
                 )
             )
-        out.append(
-            Observation(
-                "comfort_setpoint",
-                half_to_quantity(comfort),
-                "°C",
-                channel=sub,
-                source_address=address,
-                ts=stamp,
+        if comfort:
+            out.append(
+                Observation(
+                    "comfort_setpoint",
+                    half_to_quantity(comfort),
+                    "°C",
+                    channel=sub,
+                    source_address=address,
+                    ts=stamp,
+                )
             )
-        )
-        out.append(
-            Observation(
-                "reduced_setpoint",
-                half_to_quantity(reduced),
-                "°C",
-                channel=sub,
-                source_address=address,
-                ts=stamp,
+        if reduced:
+            out.append(
+                Observation(
+                    "reduced_setpoint",
+                    half_to_quantity(reduced),
+                    "°C",
+                    channel=sub,
+                    source_address=address,
+                    ts=stamp,
+                )
             )
-        )
         return out
     if sub == 5 and len(data) >= 21:
         sf, _unused = struct.unpack_from("<HH", data, 2)

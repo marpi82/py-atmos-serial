@@ -11,13 +11,12 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pyatmos_serial.errors import ProtocolError
+from pyatmos_serial.protocol.constants import DEFAULT_EVENT_QUEUE_SIZE
 from pyatmos_serial.protocol.frame import AtmosnetFrame, FrameParser
 from pyatmos_serial.telemetry.observation import Observation, ObservationBatch
 from pyatmos_serial.telemetry.pipeline import TelemetryPipeline
 
 logger = logging.getLogger(__name__)
-
-_BUFFER_LIMIT = 8192
 
 
 async def _await_cancelled(task: asyncio.Task[None]) -> None:
@@ -54,11 +53,20 @@ class ObservationUpdate:
 class EventBus:
     """Multicast bus for :class:`ObservationUpdate`."""
 
-    def __init__(self) -> None:
-        """Create an empty subscriber list."""
+    def __init__(self, *, queue_size: int = DEFAULT_EVENT_QUEUE_SIZE) -> None:
+        """Create an empty subscriber list.
+
+        Args:
+            queue_size: Per-subscriber queue capacity. When full, the oldest
+                pending update is dropped so a slow consumer cannot grow memory
+                without bound.
+        """
+        if queue_size <= 0:
+            raise ProtocolError("event queue size must be positive")
         self._subs: list[asyncio.Queue[ObservationUpdate]] = []
         self._seq = 0
         self._lock = asyncio.Lock()
+        self._queue_size = queue_size
 
     async def publish(self, observation: Observation) -> None:
         """Publish ``observation`` to every current subscriber.
@@ -71,6 +79,9 @@ class EventBus:
             self._seq += 1
             targets = tuple(self._subs)
         for queue in targets:
+            if queue.full():
+                with suppress(asyncio.QueueEmpty):
+                    queue.get_nowait()
             await queue.put(event)
 
     async def subscribe(self) -> AsyncGenerator[ObservationUpdate]:
@@ -79,7 +90,7 @@ class EventBus:
         Yields:
             Observation changes published after this call.
         """
-        queue: asyncio.Queue[ObservationUpdate] = asyncio.Queue()
+        queue: asyncio.Queue[ObservationUpdate] = asyncio.Queue(maxsize=self._queue_size)
         async with self._lock:
             self._subs.append(queue)
         try:
@@ -99,20 +110,22 @@ class ValueStore:
         self._values: dict[tuple[str, int | None], Observation] = {}
 
     def upsert(self, observation: Observation) -> bool:
-        """Store ``observation`` when the value changed.
+        """Store ``observation`` and report whether the engineering value changed.
+
+        The latest sample (including timestamp) is always retained so callers can
+        refresh freshness even when the value is unchanged.
 
         Args:
             observation: Decoded sample.
 
         Returns:
-            ``True`` when the stored value changed.
+            ``True`` when the stored engineering value changed.
         """
         key = (observation.key, observation.channel)
         previous = self._values.get(key)
-        if previous is not None and previous.value == observation.value:
-            return False
+        changed = previous is None or previous.value != observation.value
         self._values[key] = observation
-        return True
+        return changed
 
     def get(self, key: str, channel: int | None = None) -> Observation | None:
         """Return the last observation for ``key`` / ``channel``."""
@@ -202,8 +215,9 @@ class AtmosSerialFeed:
             if len(self.last_batches) > 32:
                 del self.last_batches[:-32]
             for observation in batch.observations:
-                if not self.store.upsert(observation):
-                    continue
+                # Always publish: Home Assistant freshness must advance even when
+                # the engineering value is unchanged on a quiet bus.
+                self.store.upsert(observation)
                 await self.bus.publish(observation)
                 published += 1
         return published

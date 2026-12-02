@@ -9,7 +9,9 @@ from pyatmos_serial.protocol.constants import (
     ADDR_AC22_ARU30,
     ADDR_AC25_ARU10,
     ADDR_DISPLAY,
+    ADDR_IDENTIFY_REPLY,
     ADDR_WG1000,
+    DEFAULT_PEER_LIMIT,
 )
 from pyatmos_serial.protocol.frame import AtmosnetFrame
 
@@ -18,6 +20,7 @@ _KNOWN_LABELS: dict[int, str] = {
     ADDR_AC22_ARU30: "ac22_aru30",
     ADDR_AC25_ARU10: "ac25_aru10",
     ADDR_WG1000: "wg1000",
+    ADDR_IDENTIFY_REPLY: "identify_reply",
 }
 
 
@@ -45,6 +48,8 @@ class PeerInventory:
     """Topology-agnostic inventory of addresses observed so far."""
 
     _peers: dict[int, PeerInfo] = field(default_factory=dict)
+    max_peers: int = DEFAULT_PEER_LIMIT
+    dropped_peers: int = 0
 
     def note_frame(self, frame: AtmosnetFrame, *, now: float | None = None) -> None:
         """Record that ``frame.address`` was seen.
@@ -54,29 +59,42 @@ class PeerInventory:
             now: Monotonic timestamp; defaults to ``time.monotonic()``.
         """
         stamp = time.monotonic() if now is None else now
-        peer = self._peers.get(frame.address)
+        peer = self._ensure_peer(frame.address)
         if peer is None:
-            peer = PeerInfo(address=frame.address, label=_KNOWN_LABELS.get(frame.address))
-            self._peers[frame.address] = peer
+            return
         peer.frame_count += 1
         peer.last_seen = stamp
 
     def note_identify(self, address: int, text: str, *, now: float | None = None) -> None:
         """Attach an identify string to ``address``.
 
+        Identify replies arrive on the shared ``FF080C`` slot; the originating
+        peer is not in that frame. Callers that correlate request/response can
+        re-attach the string to the real peer later.
+
         Args:
-            address: Peer address that answered identify.
+            address: Peer address that answered identify (often the reply slot).
             text: ASCII firmware / product string.
             now: Monotonic timestamp.
         """
         stamp = time.monotonic() if now is None else now
-        peer = self._peers.get(address)
+        peer = self._ensure_peer(address)
         if peer is None:
-            peer = PeerInfo(address=address, label=_KNOWN_LABELS.get(address))
-            self._peers[address] = peer
+            return
         peer.identify = text
         peer.last_seen = stamp
         peer.frame_count = max(peer.frame_count, 1)
+
+    def _ensure_peer(self, address: int) -> PeerInfo | None:
+        peer = self._peers.get(address)
+        if peer is not None:
+            return peer
+        if len(self._peers) >= self.max_peers:
+            self.dropped_peers += 1
+            return None
+        peer = PeerInfo(address=address, label=_KNOWN_LABELS.get(address))
+        self._peers[address] = peer
+        return peer
 
     def get(self, address: int) -> PeerInfo | None:
         """Return info for ``address``, or ``None`` if never seen."""
