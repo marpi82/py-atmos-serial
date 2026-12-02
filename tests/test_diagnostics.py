@@ -76,3 +76,45 @@ def test_cli_summary_accepts_hex_fixture(capsys: pytest.CaptureFixture[str]) -> 
     """CLI summary works on ASCII hex captures."""
     assert main(["summary", str(FIXTURES / "acd16d_prg206_info.hex")]) == 0
     assert "by_address" in capsys.readouterr().out
+
+
+def test_load_capture_sniffs_hex_without_hex_suffix(tmp_path: Path) -> None:
+    """ASCII hex content is decoded even when the path is not ``*.hex``."""
+    # Copy one real frame line from the community fixture (no .hex suffix).
+    frame_line = next(
+        line.strip()
+        for line in (FIXTURES / "acd16d_prg206_info.hex").read_text(encoding="ascii").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    )
+    path = tmp_path / "capture.txt"
+    path.write_text(f"# comment\n\n{frame_line}\n", encoding="ascii")
+    raw = load_capture(path)
+    assert raw.startswith(b"\xee\xbb")
+
+
+def test_load_capture_sniff_rejects_non_hex_ascii(tmp_path: Path) -> None:
+    """Plain text without hex frame lines stays raw bytes."""
+    path = tmp_path / "notes.txt"
+    path.write_text("not a capture\nshort abcd\ngggggggggggggggg\n", encoding="ascii")
+    assert load_capture(path) == path.read_bytes()
+
+
+def test_load_capture_sniff_rejects_non_ascii(tmp_path: Path) -> None:
+    """High bytes without NULs are treated as binary, not hex text."""
+    path = tmp_path / "noise.cap"
+    path.write_bytes(b"ascii-prefix-" + bytes(range(128, 160)))
+    assert load_capture(path) == path.read_bytes()
+
+
+def test_load_capture_sniff_rejects_nul_prefix(tmp_path: Path) -> None:
+    """NUL in the sample window forces the binary path."""
+    path = tmp_path / "with_nul.cap"
+    path.write_bytes(b"eebb\x00" + b"11" * 20)
+    assert load_capture(path) == path.read_bytes()
+
+
+def test_load_capture_empty_file_is_raw(tmp_path: Path) -> None:
+    """Empty non-``.hex`` captures return empty bytes."""
+    path = tmp_path / "empty.bin"
+    path.write_bytes(b"")
+    assert load_capture(path) == b""
