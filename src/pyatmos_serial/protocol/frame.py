@@ -216,10 +216,16 @@ class FrameParser:
                 del self._buffer[:start]
             if len(self._buffer) < 8:
                 break
-            try:
-                size = expected_frame_size(bytes(self._buffer[:8]))
-            except ProtocolError:
+            header = bytes(self._buffer[:8])
+            if header_crc(header[2:7]) != header[7]:
                 self.crc_failures += 1
+                self.discarded_bytes += 1
+                del self._buffer[0]
+                continue
+            try:
+                size = expected_frame_size(header)
+            except ProtocolError:
+                # Sync/kind problems after a valid CRC are not checksum failures.
                 self.discarded_bytes += 1
                 del self._buffer[0]
                 continue

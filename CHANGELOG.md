@@ -22,8 +22,9 @@ Versions follow CalVer from git tags. This file starts at the sketch.
 - Public API shifts from placeholder `RegisterUpdate` to observation batches.
 - Docs describe a topology-agnostic bus client (passive listen first).
 - Feed always publishes decoded observations (HA freshness), with bounded event queues.
-- Display pages are decoded from a short concatenated payload window in the pipeline.
+- Display pages strip page envelopes before multi-frame record reassembly in the pipeline.
 - Stream parser, peer inventory, and capture loaders enforce size caps.
+- `ReplaySource` waits at EOF (idle timeout / `close()`, no busy-loop); unsupported frame kinds are not counted as CRC failures.
 
 ## [2026.9.0a1] - 2026-09-25
 

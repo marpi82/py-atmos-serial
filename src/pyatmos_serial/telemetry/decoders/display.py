@@ -111,13 +111,12 @@ def decode_display_payloads(
     source_address: int = ADDR_DISPLAY,
     now: float | None = None,
 ) -> tuple[Observation, ...]:
-    """Decode captioned lines from concatenated display payloads.
+    """Decode captioned lines from consecutive display page payloads.
 
-    Controllers fragment one logical info block across several transport frames,
-    and a captioned line may straddle a frame boundary. Concatenate the
-    payloads of consecutive ``000010`` frames (as in a capture cycle), then call
-    this helper. Observations are returned in encounter order; callers that
-    coalesce by ``(key, channel)`` should drop duplicates.
+    Each page starts with the display envelope (prefix + cursor). This helper
+    strips those envelopes, concatenates the record regions, and scans for
+    captioned lines so a record split across two transport frames still
+    decodes.
 
     Args:
         payloads: Raw payload bodies (without wire header / CRC).
@@ -125,9 +124,9 @@ def decode_display_payloads(
         now: Monotonic timestamp.
     """
     stamp = time.monotonic() if now is None else now
-    joined = b"".join(payloads)
+    stream = assemble_display_record_stream(payloads)
     observations: list[Observation] = []
-    for body, caption, first, second, group in _scan_caption_lines(joined):
+    for body, caption, first, second, group in _scan_caption_lines(stream):
         observations.extend(
             _line_observations(
                 body,
@@ -142,35 +141,66 @@ def decode_display_payloads(
     return tuple(observations)
 
 
-def _display_records(payload: bytes) -> list[dict[str, object]]:
-    raw_cursor = int.from_bytes(payload[4:6], "little")
-    cursor = raw_cursor & 0x7FFF
+def assemble_display_record_stream(payloads: Sequence[bytes]) -> bytes:
+    """Strip page envelopes and concatenate record regions.
+
+    Args:
+        payloads: Display page payloads including prefix and cursor.
+    """
+    out = bytearray()
+    for payload in payloads:
+        out.extend(_record_region(payload))
+    return bytes(out)
+
+
+def _record_region(payload: bytes) -> bytes:
+    """Return the bytes after the display page envelope, or empty."""
+    if not payload.startswith(DISPLAY_PREFIX) or len(payload) < 6:
+        return b""
+    cursor = int.from_bytes(payload[4:6], "little") & 0x7FFF
     offset = 6 if cursor else 11
     if len(payload) < offset:
-        raise ValueError("truncated display page")
+        return b""
+    return payload[offset:]
+
+
+def _display_records(payload: bytes) -> list[dict[str, object]]:
+    region = _record_region(payload)
+    if not region and len(payload) >= 6:
+        # Envelope present but no room for the record region yet.
+        cursor = int.from_bytes(payload[4:6], "little") & 0x7FFF
+        offset = 6 if cursor else 11
+        if len(payload) < offset:
+            raise ValueError("truncated display page")
+    return _parse_records(region)
+
+
+def _parse_records(blob: bytes) -> list[dict[str, object]]:
     records: list[dict[str, object]] = []
-    while offset < len(payload):
-        if len(payload) - offset < _RECORD_HEADER.size + 1:
+    offset = 0
+    while offset < len(blob):
+        if len(blob) - offset < _RECORD_HEADER.size + 1:
             # Incomplete trailing bytes: page may continue in the next frame.
             break
-        style, option, group, first, second, title, size = _RECORD_HEADER.unpack_from(payload, offset)
+        style, option, group, first, second, title, size = _RECORD_HEADER.unpack_from(blob, offset)
         start = offset + _RECORD_HEADER.size
         end = start + size
-        if end >= len(payload):
+        if end >= len(blob):
             break
-        if payload[end] != 0:
+        if blob[end] != 0:
             raise ValueError("invalid display text terminator")
-        body = payload[start:end]
-        record: dict[str, object] = {
-            "style": style,
-            "option": option,
-            "group": group,
-            "first": first,
-            "second": second,
-            "title": title,
-            "body": body,
-        }
-        records.append(record)
+        body = blob[start:end]
+        records.append(
+            {
+                "style": style,
+                "option": option,
+                "group": group,
+                "first": first,
+                "second": second,
+                "title": title,
+                "body": body,
+            }
+        )
         offset = end + 1
     return records
 
@@ -178,7 +208,7 @@ def _display_records(payload: bytes) -> list[dict[str, object]]:
 def _scan_caption_lines(
     blob: bytes,
 ) -> list[tuple[bytes, int, int, int, int]]:
-    """Sliding scan for captioned lines across concatenated payloads."""
+    """Sliding scan for captioned lines across a record-region stream."""
     out: list[tuple[bytes, int, int, int, int]] = []
     i = 0
     limit = len(blob) - 11
@@ -192,7 +222,9 @@ def _scan_caption_lines(
         caption = blob[i + 7] | blob[i + 8] << 8
         size = blob[i + 9] + 1
         if i + 10 + size > len(blob):
-            break
+            # False-positive header or a genuine incomplete tail: keep scanning.
+            i += 1
+            continue
         value = blob[i + 10 : i + 10 + size]
         body = value[:-1]
         is_ref = len(body) == 3 and body[0] == 0xFF

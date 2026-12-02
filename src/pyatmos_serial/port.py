@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from typing import Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -83,35 +84,64 @@ class SerialPortSource:
 
 
 class ReplaySource:
-    """Feed a capture buffer as discrete read chunks (lab / tests)."""
+    """Feed a capture buffer as discrete read chunks (lab / tests).
 
-    def __init__(self, data: bytes, *, chunk_size: int = 256) -> None:
-        """Store ``data`` to be returned across :meth:`read` calls."""
+    After the buffer is exhausted, :meth:`read` waits up to ``idle_timeout``
+    (like a serial read timeout) before returning empty bytes. :meth:`close`
+    wakes waiters immediately so a background feed loop neither busy-spins nor
+    blocks shutdown.
+    """
+
+    def __init__(self, data: bytes, *, chunk_size: int = 256, idle_timeout: float = 1.0) -> None:
+        """Store ``data`` to be returned across :meth:`read` calls.
+
+        Args:
+            data: Capture bytes to replay.
+            chunk_size: Maximum bytes returned by one successful read.
+            idle_timeout: Seconds to wait at EOF before returning empty bytes.
+        """
         if chunk_size <= 0:
             raise ProtocolError("chunk size must be positive")
+        if idle_timeout <= 0:
+            raise ProtocolError("idle timeout must be positive")
         self._data = data
         self._chunk_size = chunk_size
+        self._idle_timeout = idle_timeout
         self._offset = 0
         self._closed = False
+        self._wake: asyncio.Event | None = None
+
+    def _ensure_wake(self) -> asyncio.Event:
+        if self._wake is None:
+            self._wake = asyncio.Event()
+        return self._wake
 
     async def read(self, max_bytes: int) -> bytes:
-        """Return the next chunk, or empty bytes when exhausted.
+        """Return the next chunk, or empty bytes when exhausted / closed.
 
         Args:
             max_bytes: Maximum bytes to return.
         """
-        if self._closed or self._offset >= len(self._data):
-            return b""
+        await asyncio.sleep(0)
         if max_bytes <= 0:
             raise ProtocolError("read size must be positive")
+        if self._closed:
+            return b""
+        if self._offset >= len(self._data):
+            wake = self._ensure_wake()
+            wake.clear()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(wake.wait(), timeout=self._idle_timeout)
+            return b""
         size = min(max_bytes, self._chunk_size, len(self._data) - self._offset)
         chunk = self._data[self._offset : self._offset + size]
         self._offset += size
         return chunk
 
     async def close(self) -> None:
-        """Mark the replay finished."""
+        """Mark the replay finished and wake any EOF waiters."""
         self._closed = True
+        self._ensure_wake().set()
 
 
 def _open_port(settings: SerialSettings) -> _OpenedPort:

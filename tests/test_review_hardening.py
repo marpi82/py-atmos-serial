@@ -438,3 +438,83 @@ def test_display_private_edge_paths() -> None:
     assert display._number_in_field("abc", 0) is None
     assert display._number_in_field("1", 5) is None
     assert display._number_in_field("1/2", 1) == pytest.approx(2.0)
+
+
+def test_unsupported_kind_is_not_crc_failure() -> None:
+    """Valid header CRC with an unsupported kind does not bump crc_failures."""
+    head = bytes([0x13]) + (1).to_bytes(3, "big") + bytes([0])
+    weird = SYNC + head + bytes([header_crc(head)])
+    parser = FrameParser()
+    assert parser.feed(weird) == ()
+    assert parser.crc_failures == 0
+    assert parser.discarded_bytes >= 1
+
+
+async def test_replay_source_parks_at_eof_until_close() -> None:
+    """Exhausted replay waits for close (or idle timeout) instead of spinning."""
+    source = ReplaySource(b"\x01\x02", chunk_size=2, idle_timeout=30.0)
+    assert await source.read(8) == b"\x01\x02"
+    task = asyncio.create_task(source.read(8))
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    await source.close()
+    assert await asyncio.wait_for(task, timeout=1) == b""
+
+
+async def test_replay_source_idle_timeout_returns_empty() -> None:
+    """At EOF, empty bytes arrive after idle_timeout when close is not called."""
+    source = ReplaySource(b"\x01", chunk_size=1, idle_timeout=0.05)
+    assert await source.read(8) == b"\x01"
+    assert await asyncio.wait_for(source.read(8), timeout=1) == b""
+    with pytest.raises(ProtocolError, match="idle timeout"):
+        ReplaySource(b"\x00", idle_timeout=0)
+
+
+async def test_feed_trims_last_batches() -> None:
+    """Feed keeps only the newest decoded batches."""
+    raw = (FIXTURES / "wg_c0_room1.bin").read_bytes()
+    source = ReplaySource(raw * 40, chunk_size=len(raw), idle_timeout=0.05)
+    feed = AtmosSerialFeed(source)
+    for _ in range(40):
+        await feed.read_once()
+    assert len(feed.last_batches) == 32
+
+
+def test_record_region_rejects_short_envelope() -> None:
+    """Display envelope shorter than six bytes yields an empty region."""
+    import pyatmos_serial.telemetry.decoders.display as display
+
+    assert display._record_region(b"\x08\x05") == b""
+    assert display._record_region(b"\x00\x01\x02\x03\x04\x05") == b""
+
+
+def test_display_split_caption_across_enveloped_pages() -> None:
+    """A caption record split across two page envelopes still decodes."""
+    import pyatmos_serial.telemetry.decoders.display as display
+
+    body = b"3,6 `C"
+    # style=1 option=0 group=1 first=788 second=0 title=1014 size=len(body)
+    record = bytes([1, 0, 1, 0x14, 0x03, 0, 0, 0xF6, 0x03, len(body)]) + body + b"\x00"
+    mid = 12
+    page_a = b"\x08\x05\x06\x10\x01\x00" + record[:mid]
+    page_b = b"\x08\x05\x06\x10\x02\x00" + record[mid:]
+    stream = display.assemble_display_record_stream([page_a, page_b])
+    assert stream == record
+    obs = decode_display_payloads([page_a, page_b])
+    assert any(item.key == "outdoor_temp" and item.value == pytest.approx(3.6) for item in obs)
+
+
+def test_display_single_page_scan_finds_known_captions() -> None:
+    """Envelope strip + scan recovers captions from one AC16D page."""
+    hex_frames: list[bytes] = []
+    for line in (FIXTURES / "acd16d_prg206_info.hex").read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            hex_frames.append(bytes.fromhex(stripped))
+    payloads = [decode_frame(item).payload for item in hex_frames if decode_frame(item).address == ADDR_DISPLAY]
+    # First page alone must still yield captions (scan advances past false positives).
+    first = decode_display_payloads([payloads[0]])
+    assert {item.key for item in first} >= {"boiler_pump", "buffer_temp"}
+    # Full cycle still covers solar_pump / outdoor via assembled record stream.
+    all_obs = decode_display_payloads(payloads)
+    assert {item.key for item in all_obs} >= {"solar_pump", "outdoor_temp"}
