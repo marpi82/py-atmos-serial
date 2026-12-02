@@ -1,6 +1,7 @@
 # AGENTS.md — py-atmos-serial
 
-Passive RS485 listener for an ATMOS boiler bus. Sketch only: the codec is not implemented.
+ATMOSNET RS485 bus client for an ATMOS boiler bus: passive listen, framing,
+telemetry observations, and diagnostics.
 
 ## Project shape
 
@@ -12,15 +13,21 @@ Passive RS485 listener for an ATMOS boiler bus. Sketch only: the codec is not im
 
 ## Architecture
 
-`SerialPortSource` reads bytes. `AtmosSerialFeed` buffers them and calls `decode_frames`. That function raises `ProtocolUnknownError` until the bus is reverse-engineered. The feed then keeps a bounded buffer, counts bytes, and publishes no `RegisterUpdate`. `CODEC_IMPLEMENTED` stays `False`.
+`SerialPortSource` / `ReplaySource` read bytes. `AtmosSerialFeed` uses
+`FrameParser` and `TelemetryPipeline` to publish `ObservationUpdate` values.
+`CODEC_IMPLEMENTED` is `True` when framing is available. Missing peers (no WG,
+no panels) are normal — fewer observations, not a protocol error.
 
-Do not invent framing, checksums, baud, or register ids. A decoded update is the only freshness signal the Home Assistant integration may prefer over WG1000.
+Do not invent undocumented opcodes. Prefer diagnostics hooks (`unknown_payloads`,
+`compare_sessions`) when extending coverage. A decoded observation is the only
+freshness signal Home Assistant may prefer over WG1000.
 
 ## Commands
 
 ```bash
 uv sync --group dev --group test --group docs --locked --python 3.13
 uv run --group dev --group test poe validate
+python -m pyatmos_serial summary path/to/capture.bin
 ```
 
 Pre-commit hooks exist. **pre-push** runs pytest with an 80% project floor and 100% patch coverage vs `origin/main` (`scripts/check_patch_coverage.sh`). CI uploads `coverage.xml` to Codecov when `CODECOV_TOKEN` is set.
@@ -29,4 +36,4 @@ Repository rulesets are applied with `scripts/apply_github_hardening.sh`. Requir
 
 ## Conventions
 
-English only. mypy `--strict`. Ruff line length 130, Google docstrings. Async-first: serial reads go through `asyncio.to_thread`. No `Any`. Logging via `logging.getLogger(__name__)`; the package root attaches a `NullHandler`.
+English only. mypy `--strict`. Ruff line length 130, Google docstrings. Async-first: serial reads go through `asyncio.to_thread`. No `Any` in public APIs without cause. Logging via `logging.getLogger(__name__)`; the package root attaches a `NullHandler`.

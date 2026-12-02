@@ -1,35 +1,35 @@
 py-atmos-serial
 ===============
 
-Async Python library for a **passive RS485 listen** on an ATMOS boiler bus.
-It is the push-side data layer for the Home Assistant integration in
-``ha-atmos``. The gateway library ``py-atmos-wg1000`` remains the pull side.
+Async Python library for an **ATMOSNET RS485 bus client**: passive listen,
+frame validation, semantic observations, and diagnostics helpers.
+It is the serial-side data layer for the Home Assistant integration in
+``ha-atmos``. The gateway library ``py-atmos-wg1000`` remains the IP pull side.
 
 **PyPI name:** ``py-atmos-serial``. Import as ``import pyatmos_serial``.
 
-**Status:** ``2026.9.0a1`` sketch, published to reserve the PyPI name. The port, the byte buffer, and the update bus exist.
-Frame layout, checksum, baud, and the register map have not been
-reverse-engineered. ``decode_frames`` raises ``ProtocolUnknownError`` for any
-non-empty buffer. ``CODEC_IMPLEMENTED`` is ``False``.
+**Status:** ATMOSNET framing (``EE BB``, CRC-8 / CRC-16) and the first telemetry
+decoders (C0→WG tag2, display temperatures, short ``FFC0FF`` replies, identify)
+are implemented. ``CODEC_IMPLEMENTED`` is ``True``. The library is topology-agnostic:
+boiler-only, panels, and/or WG1000 may be present; missing peers reduce coverage.
 
 What works today
 ----------------
 
-* ``SerialSettings`` checks the port name and baud rate.
-  8N1 is only a UART placeholder, not a captured bus setting.
-* ``SerialPortSource`` opens a serial port and reads it
-  without blocking the event loop.
-* ``AtmosSerialFeed`` counts bytes and would publish
-  ``RegisterUpdate`` when a decoder emits a frame.
-  Until then it publishes nothing and keeps the listen loop alive.
+* ``SerialSettings`` defaults to the observed ``57600 8E1`` profile.
+* ``SerialPortSource`` / ``ReplaySource`` feed bytes without blocking the loop.
+* ``FrameParser`` validates ATMOSNET frames and resynchronizes after noise.
+* ``AtmosSerialFeed`` publishes ``ObservationUpdate`` values (semantic keys,
+  not WG1000 HOD register ids).
+* Diagnostics: ``analyze_capture``, ``BusStats``, ``compare_sessions``, and
+  ``python -m pyatmos_serial …``.
 
 What this library does not do
 -----------------------------
 
-It does not guess opcodes, CRC polynomials, or register ids. It does not
-transmit on the bus. Home Assistant should treat raw bytes as "the port is
-alive", and a decoded register update as the only signal that serial data is
-fresh enough to prefer over the WG1000 poll.
+It does not transmit setpoints yet. Home Assistant should treat raw bytes as
+"the port is alive", and decoded observations as the freshness signal for
+preferring serial over the WG1000 poll.
 
 Development
 -----------
@@ -41,3 +41,4 @@ Python 3.13. Version comes from git tags (``hatch-vcs``), with fallback
 
    uv sync --group dev --group test
    uv run --group dev --group test poe validate
+   python -m pyatmos_serial summary tests/fixtures/sample_bus_chunk.bin

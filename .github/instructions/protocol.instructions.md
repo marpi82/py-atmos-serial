@@ -4,9 +4,10 @@ applyTo: "src/pyatmos_serial/protocol/**"
 
 # Protocol
 
-The RS485 frame layout, checksum, and register map are unknown.
+ATMOSNET framing is implemented from captured traffic and lab documentation.
 
-- `decode_frames` returns an empty result only for an empty buffer.
-- Any other buffer raises `ProtocolUnknownError` and does not consume the bytes.
-- `CODEC_IMPLEMENTED` stays `False` until a decoder is backed by a captured frame and a test.
-- Do not add a CRC polynomial, start byte, or baud constant presented as fact.
+- Sync is `EE BB`. Header CRC-8 poly `0x2F` init `0xFF`. Payload CRC-16/XMODEM.
+- Type 1/2 carry a payload; types 4 and F are header-only.
+- `CODEC_IMPLEMENTED` is `True` while this module parses live/captured frames.
+- Do not invent opcodes or field meanings without a capture-backed test.
+- Prefer adding a telemetry decoder over guessing inside the frame parser.
