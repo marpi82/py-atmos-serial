@@ -1,7 +1,9 @@
 # AGENTS.md — py-atmos-serial
 
-ATMOSNET RS485 bus client for an ATMOS boiler bus: passive listen, framing,
-telemetry observations, and diagnostics.
+ATMOSNET **protocol library** for an ATMOS boiler RS485 bus: passive listen,
+framing, telemetry observations, diagnostics; later circuit-oriented writes and
+peer emulation (ARU/WG-style). Not an HA-only helper — `ha-atmos` consumes this
+package.
 
 ## Project shape
 
@@ -18,9 +20,16 @@ telemetry observations, and diagnostics.
 `CODEC_IMPLEMENTED` is `True` when framing is available. Missing peers (no WG,
 no panels) are normal — fewer observations, not a protocol error.
 
+Product assumptions and roadmap: `docs/architecture/assumptions.rst`,
+`docs/architecture/roadmap.rst`. `CircuitState` is keyed by ACD **O1…O4**
+(`circuit` 1…4); site labels/peers stay in consumer config. TX stays armed/off
+by default.
+
 Do not invent undocumented opcodes. Prefer diagnostics hooks (`unknown_payloads`,
 `compare_sessions`) when extending coverage. A decoded observation is the only
-freshness signal Home Assistant may prefer over WG1000.
+freshness signal Home Assistant may prefer over WG1000. Semantic write APIs
+(when added) target circuits/slots, not “impersonate peer X” as the primary
+command surface.
 
 ## Commands
 
