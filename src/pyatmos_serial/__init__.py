@@ -42,7 +42,17 @@ from pyatmos_serial.protocol import (
     quantity_to_half,
 )
 from pyatmos_serial.session import AtmosSerialSession
-from pyatmos_serial.telemetry import Observation, ObservationBatch, PeerInfo, PeerInventory, TelemetryPipeline
+from pyatmos_serial.telemetry import (
+    CIRCUIT_MAX,
+    CIRCUIT_MIN,
+    CircuitState,
+    CircuitStore,
+    Observation,
+    ObservationBatch,
+    PeerInfo,
+    PeerInventory,
+    TelemetryPipeline,
+)
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
@@ -60,6 +70,8 @@ __all__ = [
     "ADDR_DISPLAY",
     "ADDR_IDENTIFY_REPLY",
     "ADDR_WG1000",
+    "CIRCUIT_MAX",
+    "CIRCUIT_MIN",
     "CODEC_IMPLEMENTED",
     "SYNC",
     "AtmosError",
@@ -68,6 +80,8 @@ __all__ = [
     "AtmosnetFrame",
     "BusStats",
     "ByteSource",
+    "CircuitState",
+    "CircuitStore",
     "EventBus",
     "FrameParser",
     "FrameTrace",
