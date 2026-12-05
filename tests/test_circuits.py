@@ -8,6 +8,7 @@ import pytest
 
 from pyatmos_serial.feed import AtmosSerialFeed
 from pyatmos_serial.port import ReplaySource
+from pyatmos_serial.protocol.constants import ADDR_C0_REPLY
 from pyatmos_serial.protocol.frame import decode_frame
 from pyatmos_serial.telemetry.circuits import CIRCUIT_MAX, CIRCUIT_MIN, CircuitState, CircuitStore
 from pyatmos_serial.telemetry.observation import Observation
@@ -31,7 +32,13 @@ def test_circuit_store_merges_ox_room_fields() -> None:
         room_humidity=31.5,
         updated_at=11.0,
     )
-    assert store.apply(Observation("comfort_setpoint", 21.0, channel=1, ts=12.0)) is not None
+    assert store.apply(Observation("comfort_setpoint", 21.0, channel=1, ts=12.0)) == CircuitState(
+        circuit=1,
+        room_temp=17.4,
+        room_humidity=31.5,
+        comfort_setpoint=21.0,
+        updated_at=12.0,
+    )
     assert store.apply(Observation("reduced_setpoint", 21.5, channel=1, ts=13.0)) == CircuitState(
         circuit=1,
         room_temp=17.4,
@@ -71,6 +78,15 @@ def test_circuit_store_advances_freshness_without_value_change() -> None:
     assert again == CircuitState(circuit=1, room_temp=17.4, updated_at=2.0)
 
 
+@pytest.mark.parametrize("bad", [None, True, "x"])
+def test_circuit_store_skips_non_float_room_values(bad: object) -> None:
+    """Unusable values refresh freshness but do not wipe a prior float."""
+    store = CircuitStore()
+    store.apply(Observation("room_temp", 17.4, channel=1, ts=1.0))
+    updated = store.apply(Observation("room_temp", bad, channel=1, ts=2.0))
+    assert updated == CircuitState(circuit=1, room_temp=17.4, updated_at=2.0)
+
+
 async def test_feed_circuits_from_room_fixture() -> None:
     """AtmosSerialFeed.circuits tracks O1 from a captured WG room frame."""
     raw = (FIXTURES / "wg_c0_room1.bin").read_bytes()
@@ -98,3 +114,17 @@ def test_pipeline_room_observations_feed_circuit_store() -> None:
     assert state.room_temp == pytest.approx(17.4)
     assert state.comfort_setpoint == pytest.approx(21.0)
     assert state.reduced_setpoint == pytest.approx(21.5)
+
+
+def test_ffc0ff_reply_maps_to_same_ox_channel() -> None:
+    """Compact FFC0FF room replies use the same Ox channel as WG tag2."""
+    pipeline = TelemetryPipeline()
+    store = CircuitStore()
+    batch = pipeline.decode(decode_frame((FIXTURES / "type2_ack.bin").read_bytes()))
+    assert batch.frame_address == ADDR_C0_REPLY
+    for observation in batch.observations:
+        store.apply(observation)
+    state = store.get(1)
+    assert state is not None
+    assert state.room_temp == pytest.approx(17.4)
+    assert state.room_humidity == pytest.approx(31.5)

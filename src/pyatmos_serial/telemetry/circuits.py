@@ -11,6 +11,7 @@ from pyatmos_serial.telemetry.observation import Observation
 CIRCUIT_MIN = 1
 CIRCUIT_MAX = 4
 
+# Observation.key → CircuitState field (names match today).
 _ROOM_FIELDS: frozenset[str] = frozenset(
     {
         "room_temp",
@@ -46,8 +47,9 @@ class CircuitState:
 class CircuitStore:
     """Reduce channel-scoped room observations into per-Ox :class:`CircuitState`.
 
-    Non-room keys and channels outside ``1…4`` are ignored. Site labels and
-    peer binding are not stored here.
+    Bus-backed and lazy: an Ox appears after the first matching sample, not as a
+    full ACD inventory. Non-room keys and channels outside ``1…4`` are ignored.
+    Site labels and peer binding are not stored here.
     """
 
     def __init__(self) -> None:
@@ -58,8 +60,8 @@ class CircuitStore:
         """Apply one observation and return the updated circuit when relevant.
 
         Freshness (``updated_at``) advances even when the engineering value is
-        unchanged. Missing Ox circuits are created on first matching sample;
-        empty fields stay ``None`` until seen.
+        unchanged. Non-float values leave the previous field intact but still
+        refresh ``updated_at``. Circuits are created on first matching sample.
 
         Args:
             observation: Decoded sample from the telemetry pipeline.
@@ -95,24 +97,16 @@ def _circuit_from_observation(observation: Observation) -> int | None:
 
 
 def _merge_room_field(state: CircuitState, observation: Observation) -> CircuitState:
-    value = _as_optional_float(observation.value)
-    field = observation.key
     updates: dict[str, Any] = {"updated_at": observation.ts}
-    if field == "room_temp":
-        updates["room_temp"] = value
-    elif field == "room_humidity":
-        updates["room_humidity"] = value
-    elif field == "comfort_setpoint":
-        updates["comfort_setpoint"] = value
-    elif field == "reduced_setpoint":
-        updates["reduced_setpoint"] = value
+    value = _as_optional_float(observation.value)
+    if value is not None:
+        updates[observation.key] = value
     return replace(state, **updates)
 
 
 def _as_optional_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
+    """Return a float engineering value, or ``None`` when the sample is unusable."""
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int | float):
         return float(value)

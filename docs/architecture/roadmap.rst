@@ -10,19 +10,16 @@ Done (baseline)
 * Passive listen / replay → semantic ``Observation`` feed.
 * Decoders for display, WG C0 tag2/tag3, compact ``FFC0FF`` replies, identify.
 * Diagnostics CLI (``summary``, ``peers``, ``trace``, ``compare``).
+* ``CircuitState`` / ``CircuitStore`` on ACD Ox (``circuit`` 1…4 = O1…O4): room
+  climate reduce + ``AtmosSerialFeed.circuits``; labels/peers stay in consumer
+  config.
 
-In progress
------------
+Next
+----
 
-**``CircuitState`` on ACD Ox (``circuit`` 1…4 = O1…O4).**
-
-1. Reduce room observations (``room_temp``, ``room_humidity``,
-   ``comfort_setpoint``, ``reduced_setpoint`` + freshness) into per-Ox state.
-2. Keep site labels / peer binding in consumer config only.
-3. Read API for HA climate *and* emulator “what the bus believes”.
-4. TX stays disabled; capture-driven tests from existing fixtures / lab dumps.
-
-Next after Ox v1: optional TUV/CWU slot; then labeled write captures.
+1. Optional TUV/CWU slot beside Ox (same setpoint shape, different kind).
+2. Capture-driven tests from longer lab dumps; keep TX disabled.
+3. Then labeled write captures (below).
 
 Then
 ----

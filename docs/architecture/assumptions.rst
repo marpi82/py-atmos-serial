@@ -54,7 +54,8 @@ carries. Lab notes that say “C0 slot0” mean the same as ``O1`` / ``circuit=1
 
 * A circuit **exists in the ACD** whether or not an ARU or room sensor is
   assigned. Missing measurements leave fields empty; they do not delete the
-  circuit.
+  circuit. ``CircuitStore`` is **bus-backed and lazy**: an Ox appears after the
+  first matching observation, not as a full configured inventory from the ACD.
 * Peer→Ox binding is **installation config on the ACD** (remap, swap, two
   panels on one Ox, Ox with no panel). The library must not hard-code
   “ARU10 = Dom = circuit 1”.
