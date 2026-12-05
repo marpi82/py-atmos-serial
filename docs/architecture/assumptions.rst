@@ -70,8 +70,12 @@ carries. Lab notes that say “C0 slot0” mean the same as ``O1`` / ``circuit=1
 
 Cyclic type-2 replies commonly use the shared address ``FFC0FF``. Electrical
 direction and peer identity are not a stable “from ARU10” stamp on every
-update. Telemetry is applied to the **Ox circuit** indicated by the payload
-(``channel`` / tag2 ``sub``), not to a peer address key.
+update. ``CircuitStore`` applies room climate only when the Ox index is
+**decoded from the payload** (C0 tag2 ``sub`` → ``channel``). Compact
+``FFC0FF`` replies that stamp channel from a lab peer-shape heuristic are
+marked ``ox_inferred`` and stay out of circuit reduction until binding is
+verified — otherwise a remapped ARU could mix one room’s temp into another
+Ox’s setpoints.
 
 Lab mapping (one installation, 2026-12-04; **example only**, remappable)::
 

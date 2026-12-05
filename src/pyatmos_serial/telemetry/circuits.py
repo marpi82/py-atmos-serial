@@ -48,8 +48,10 @@ class CircuitStore:
     """Reduce channel-scoped room observations into per-Ox :class:`CircuitState`.
 
     Bus-backed and lazy: an Ox appears after the first matching sample, not as a
-    full ACD inventory. Non-room keys and channels outside ``1…4`` are ignored.
-    Site labels and peer binding are not stored here.
+    full ACD inventory. Non-room keys, channels outside ``1…4``, and observations
+    marked ``raw_fields["ox_inferred"]`` (compact ``FFC0FF`` replies with a
+    lab peer→channel heuristic) are ignored. Site labels and peer binding are
+    not stored here.
     """
 
     def __init__(self) -> None:
@@ -89,6 +91,10 @@ class CircuitStore:
 
 def _circuit_from_observation(observation: Observation) -> int | None:
     if observation.key not in _ROOM_FIELDS:
+        return None
+    if observation.raw_fields.get("ox_inferred"):
+        # Compact FFC0FF replies stamp channel from reply shape (lab heuristic),
+        # not from a decoded Ox index — do not merge into CircuitState.
         return None
     channel = observation.channel
     if channel is None or not (CIRCUIT_MIN <= channel <= CIRCUIT_MAX):

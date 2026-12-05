@@ -116,15 +116,42 @@ def test_pipeline_room_observations_feed_circuit_store() -> None:
     assert state.reduced_setpoint == pytest.approx(21.5)
 
 
-def test_ffc0ff_reply_maps_to_same_ox_channel() -> None:
-    """Compact FFC0FF room replies use the same Ox channel as WG tag2."""
+def test_ffc0ff_inferred_channel_excluded_from_circuits() -> None:
+    """Lab-inferred FFC0FF channels must not reduce into CircuitState."""
     pipeline = TelemetryPipeline()
     store = CircuitStore()
     batch = pipeline.decode(decode_frame((FIXTURES / "type2_ack.bin").read_bytes()))
     assert batch.frame_address == ADDR_C0_REPLY
+    assert all(obs.raw_fields.get("ox_inferred") for obs in batch.observations)
     for observation in batch.observations:
+        assert store.apply(observation) is None
+    assert store.circuits() == ()
+
+
+def test_inferred_reply_does_not_pollute_wg_ox_state() -> None:
+    """Remap risk: inferred reply channel must not overwrite trusted WG Ox."""
+    pipeline = TelemetryPipeline()
+    store = CircuitStore()
+    wg = pipeline.decode(decode_frame((FIXTURES / "wg_c0_room1.bin").read_bytes()))
+    for observation in wg.observations:
         store.apply(observation)
-    state = store.get(1)
-    assert state is not None
-    assert state.room_temp == pytest.approx(17.4)
-    assert state.room_humidity == pytest.approx(31.5)
+    before = store.get(1)
+    assert before is not None
+    assert before.room_temp == pytest.approx(17.4)
+
+    # Simulate a remapped panel still stamped as channel 1 by reply shape.
+    reply = pipeline.decode(decode_frame((FIXTURES / "type2_ack.bin").read_bytes()))
+    for observation in reply.observations:
+        polluted = Observation(
+            key=observation.key,
+            value=99.0,
+            unit=observation.unit,
+            channel=1,
+            source_address=observation.source_address,
+            ts=observation.ts + 10.0,
+            raw_fields=dict(observation.raw_fields),
+        )
+        assert store.apply(polluted) is None
+
+    after = store.get(1)
+    assert after == before
