@@ -19,13 +19,18 @@ Defaults are the observed ATMOSNET profile ``57600 8E1``.
        async for update in feed.bus.subscribe():
            obs = update.observation
            print(obs.key, obs.channel, obs.value, obs.unit)
+           ox = feed.circuits.get(obs.channel) if obs.channel else None
+           if ox is not None:
+               print(ox.circuit, ox.room_temp, ox.comfort_setpoint)
            break
        await feed.stop()
 
    asyncio.run(main())
 
-``feed.bytes_seen`` increases when the adapter delivers bytes. Serial freshness
-for Home Assistant should follow published observations, not raw byte counts.
+``feed.circuits`` holds the latest ACD Ox (``O1…O4``) room climate reduced from
+observations. ``feed.bytes_seen`` increases when the adapter delivers bytes.
+Serial freshness for Home Assistant should follow published observations, not
+raw byte counts.
 
 Offline captures
 ----------------

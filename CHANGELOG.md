@@ -5,6 +5,11 @@ Versions follow CalVer from git tags. This file starts at the sketch.
 
 ## Unreleased
 
+### Added
+
+- `CircuitState` / `CircuitStore`: ACD Ox (`O1…O4` → `circuit` 1…4) room climate
+  reduced from observations; wired on `AtmosSerialFeed.circuits`.
+
 ## [2026.12.0a1] - 2026-12-02
 
 ### Added
