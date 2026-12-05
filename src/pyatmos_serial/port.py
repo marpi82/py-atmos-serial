@@ -1,4 +1,4 @@
-"""Serial port opened for a passive ATMOSNET listen."""
+"""Serial / capture transport for ATMOSNET (RX today; TX sink stub for direction)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,54 @@ from pyatmos_serial.protocol.constants import (
     DEFAULT_PARITY,
     DEFAULT_STOPBITS,
 )
+
+
+class ByteSource(Protocol):
+    """Async byte source used by :class:`~pyatmos_serial.feed.AtmosSerialFeed`."""
+
+    async def read(self, max_bytes: int) -> bytes:
+        """Return the next chunk. Empty bytes mean the read timed out."""
+
+    async def close(self) -> None:
+        """Release the source. Safe to call more than once."""
+
+
+class ByteSink(Protocol):
+    """Async byte sink for a future armed TX path.
+
+    :class:`~pyatmos_serial.feed.AtmosSerialFeed` does not transmit. Plant /
+    operations will write through a sink only after explicit arming and
+    capture-backed encode helpers exist.
+    """
+
+    async def write(self, data: bytes) -> None:
+        """Send ``data`` on the bus (or raise if TX is unavailable)."""
+
+    async def close(self) -> None:
+        """Release the sink. Safe to call more than once."""
+
+
+class UnarmedByteSink:
+    """Placeholder :class:`ByteSink` that refuses every write.
+
+    Use this (or omit a sink) until ATMOSNET TX is implemented and armed.
+    """
+
+    async def write(self, data: bytes) -> None:
+        """Refuse TX.
+
+        Args:
+            data: Payload that would have been transmitted.
+
+        Raises:
+            NotImplementedError: Always — TX is not armed in this release.
+        """
+        del data
+        raise NotImplementedError("ATMOSNET transmit is not implemented; TX stays unarmed")
+
+    async def close(self) -> None:
+        """No-op close for the unarmed placeholder."""
+        return
 
 
 class _OpenedPort(Protocol):

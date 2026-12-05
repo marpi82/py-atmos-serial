@@ -19,8 +19,15 @@ from pyatmos_serial.diagnostics import (
     trace_frames,
 )
 from pyatmos_serial.errors import AtmosError, NotOpenError, ProtocolError, ProtocolUnknownError
-from pyatmos_serial.feed import AtmosSerialFeed, ByteSource, EventBus, ObservationUpdate, ValueStore
-from pyatmos_serial.port import ReplaySource, SerialPortSource, SerialSettings
+from pyatmos_serial.feed import AtmosSerialFeed, EventBus, ObservationUpdate, ValueStore
+from pyatmos_serial.port import (
+    ByteSink,
+    ByteSource,
+    ReplaySource,
+    SerialPortSource,
+    SerialSettings,
+    UnarmedByteSink,
+)
 from pyatmos_serial.protocol import (
     ADDR_AC22_ARU30,
     ADDR_AC25_ARU10,
@@ -43,14 +50,18 @@ from pyatmos_serial.protocol import (
 )
 from pyatmos_serial.session import AtmosSerialSession
 from pyatmos_serial.telemetry import (
+    CIRCUIT_DHW,
     CIRCUIT_MAX,
     CIRCUIT_MIN,
+    CIRCUIT_OX_MAX,
+    CircuitKind,
     CircuitState,
-    CircuitStore,
     Observation,
     ObservationBatch,
     PeerInfo,
     PeerInventory,
+    Plant,
+    PlantSnapshot,
     TelemetryPipeline,
 )
 
@@ -70,8 +81,10 @@ __all__ = [
     "ADDR_DISPLAY",
     "ADDR_IDENTIFY_REPLY",
     "ADDR_WG1000",
+    "CIRCUIT_DHW",
     "CIRCUIT_MAX",
     "CIRCUIT_MIN",
+    "CIRCUIT_OX_MAX",
     "CODEC_IMPLEMENTED",
     "SYNC",
     "AtmosError",
@@ -79,9 +92,10 @@ __all__ = [
     "AtmosSerialSession",
     "AtmosnetFrame",
     "BusStats",
+    "ByteSink",
     "ByteSource",
+    "CircuitKind",
     "CircuitState",
-    "CircuitStore",
     "EventBus",
     "FrameParser",
     "FrameTrace",
@@ -92,6 +106,8 @@ __all__ = [
     "ParseReport",
     "PeerInfo",
     "PeerInventory",
+    "Plant",
+    "PlantSnapshot",
     "ProtocolError",
     "ProtocolUnknownError",
     "ReplaySource",
@@ -100,6 +116,7 @@ __all__ = [
     "SessionCompare",
     "SessionSnapshot",
     "TelemetryPipeline",
+    "UnarmedByteSink",
     "ValueStore",
     "__version__",
     "analyze_capture",

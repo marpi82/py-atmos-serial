@@ -18,9 +18,9 @@ def decode_c0_reply(frame: AtmosnetFrame, *, now: float | None = None) -> Observ
     - ``02 03 …`` with LE16 temp/humidity → channel 2 (AC22 / ARU30 shape)
 
     Observations set ``raw_fields["ox_inferred"] = True`` so
-    :class:`~pyatmos_serial.telemetry.circuits.CircuitStore` skips them until a
-    verified peer→Ox binding exists. ``ValueStore`` still keeps the diagnostic
-    channel.
+    :class:`~pyatmos_serial.telemetry.plant.Plant` skips them for circuit
+    reduction until a verified peer→Ox binding exists. ``ValueStore`` still
+    keeps the diagnostic channel.
 
     Wire zero means missing (same rule as the C0→WG path). A lone ACK ``00``
     without measurements returns ``None``.
