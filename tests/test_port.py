@@ -6,7 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from pyatmos_serial.errors import NotOpenError, ProtocolError
-from pyatmos_serial.port import ReplaySource, SerialPortSource, SerialSettings
+from pyatmos_serial.port import (
+    ReplaySource,
+    SerialPortSource,
+    SerialSettings,
+    UnarmedByteSink,
+)
 from pyatmos_serial.protocol.constants import DEFAULT_BAUDRATE, DEFAULT_PARITY
 
 
@@ -62,3 +67,11 @@ async def test_replay_source_yields_chunks() -> None:
     assert await source.read(8) == b""
     await source.close()
     assert await source.read(8) == b""
+
+
+async def test_unarmed_byte_sink_refuses_write() -> None:
+    """TX placeholder documents the unarmed direction until encode exists."""
+    sink = UnarmedByteSink()
+    with pytest.raises(NotImplementedError, match="unarmed"):
+        await sink.write(b"\xee\xbb")
+    await sink.close()

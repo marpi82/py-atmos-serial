@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from pyatmos_serial.telemetry.observation import Observation
@@ -29,25 +29,28 @@ _CLIMATE_FIELDS: frozenset[str] = frozenset(
 class CircuitState:
     """Latest climate snapshot for one homepage circuit inside a plant.
 
+    Positional fields stay ``circuit``, then climate values (same order as the
+    former Ox-only snapshot). ``kind`` is keyword-only and always coerced from
+    ``circuit``.
+
     Attributes:
         circuit: ``1…4`` = ACD ``O1…O4``; ``5`` = DHW/TUV/CWU. Not a peer
             address and not a site label.
-        kind: Always derived from ``circuit`` (``ox`` or ``dhw``). A mismatched
-            constructor argument is coerced.
         room_temp: Current temperature in °C (room for Ox; tank for DHW).
         room_humidity: Relative humidity in % when observed (usually Ox only).
         comfort_setpoint: Comfort setpoint in °C when observed.
         reduced_setpoint: Reduced / eco setpoint in °C when observed.
         updated_at: Monotonic timestamp of the last applied climate sample.
+        kind: Always derived from ``circuit`` (``ox`` or ``dhw``).
     """
 
     circuit: int
-    kind: CircuitKind = "ox"
     room_temp: float | None = None
     room_humidity: float | None = None
     comfort_setpoint: float | None = None
     reduced_setpoint: float | None = None
     updated_at: float | None = None
+    kind: CircuitKind = field(default="ox", kw_only=True)
 
     def __post_init__(self) -> None:
         """Coerce ``kind`` to match ``circuit`` (avoids ``circuit=5, kind=ox``)."""

@@ -22,8 +22,8 @@ Package boundaries
    * - Module
      - Responsibility
    * - ``port`` / transport
-     - Async byte sources: serial (default ``57600 8E1``), ``ReplaySource`` for
-       captures. A future transmit-capable sink can share the same session.
+     - ``ByteSource`` / ``ByteSink`` contracts; serial (default ``57600 8E1``),
+       ``ReplaySource``; ``UnarmedByteSink`` refuses TX until operations arm it.
    * - ``protocol``
      - Synchronous ATMOSNET framing (``EE BB``, CRC-8 header, CRC-16/XMODEM
        payload), ``FrameParser``, ``encode_frame`` / ``decode_frame``.

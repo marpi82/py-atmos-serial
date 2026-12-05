@@ -8,9 +8,9 @@ import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Protocol
 
 from pyatmos_serial.errors import ProtocolError
+from pyatmos_serial.port import ByteSource
 from pyatmos_serial.protocol.constants import DEFAULT_EVENT_QUEUE_SIZE
 from pyatmos_serial.protocol.frame import AtmosnetFrame, FrameParser
 from pyatmos_serial.telemetry.observation import Observation, ObservationBatch
@@ -19,6 +19,15 @@ from pyatmos_serial.telemetry.plant import Plant
 
 logger = logging.getLogger(__name__)
 
+# Re-export for callers that historically imported ByteSource from feed.
+__all__ = [
+    "AtmosSerialFeed",
+    "ByteSource",
+    "EventBus",
+    "ObservationUpdate",
+    "ValueStore",
+]
+
 
 async def _await_cancelled(task: asyncio.Task[None]) -> None:
     """Wait for a cancelled task without ``contextlib.suppress``."""
@@ -26,16 +35,6 @@ async def _await_cancelled(task: asyncio.Task[None]) -> None:
         await task
     except asyncio.CancelledError:
         return
-
-
-class ByteSource(Protocol):
-    """The read call :class:`AtmosSerialFeed` needs from a port."""
-
-    async def read(self, max_bytes: int) -> bytes:
-        """Return the next chunk. Empty bytes mean the read timed out."""
-
-    async def close(self) -> None:
-        """Release the source. Safe to call more than once."""
 
 
 @dataclass(frozen=True)

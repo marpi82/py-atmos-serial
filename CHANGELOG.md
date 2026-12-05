@@ -11,13 +11,16 @@ Versions follow CalVer from git tags. This file starts at the sketch.
   (homepage circuits + outdoor/boiler sensors).
 - DHW/TUV as `circuit` 5 (`kind="dhw"`); C0 tag2 sub5 emits `comfort_setpoint`
   on channel 5 (SF target). WF stays `boiler_temp` on the plant.
+- Transport contracts: `ByteSource` / `ByteSink` on `port`; `UnarmedByteSink`
+  placeholder that refuses TX until armed encode exists.
 
 ### Changed
 
 - Breaking: removed public `CircuitStore` and `AtmosSerialFeed.circuits`.
   Use `Plant` / `feed.plant` (circuits live inside the plant).
-- `CircuitState` gains `kind` (`ox` | `dhw`); constants `CIRCUIT_OX_MAX`,
-  `CIRCUIT_DHW` (`CIRCUIT_MAX` is now 5).
+- `CircuitState` gains keyword-only `kind` (`ox` | `dhw`); constants
+  `CIRCUIT_OX_MAX`, `CIRCUIT_DHW` (`CIRCUIT_MAX` is now 5).
+- `ByteSource` lives in `port` (still re-exported from `feed` / package root).
 
 ## [2026.12.0a1] - 2026-12-02
 

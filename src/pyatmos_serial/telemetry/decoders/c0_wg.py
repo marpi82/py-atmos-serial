@@ -106,8 +106,11 @@ def _tag2(data: bytes, address: int, stamp: float) -> Sequence[Observation]:
         return out
     if sub == 5 and len(data) >= 21:
         # ATMOS channel codes: SF = DHW tank, WF = boiler water (same as display).
-        # Layout mirrors room blocks: @17 comfort-like SF target; @19 is WF (plant),
-        # not DHW reduced — do not emit reduced_setpoint from WF.
+        # Evidence for @17 = DHW comfort/SF target (not inferred):
+        # - same half offset as room comfort in sub 1..4;
+        # - AC22 C0 class-03 slot4 map: sp1 = SF target, sp2 = WF;
+        # - fixture ``wg_c0_rooms.bin``: SF≈58.9, @17≈50.0, @19≈45.0 (= WF).
+        # @19 remains plant ``boiler_temp`` — never DHW reduced_setpoint.
         sf, _unused = struct.unpack_from("<HH", data, 2)
         comfort, wf = struct.unpack_from("<HH", data, 17)
         if sf:
@@ -121,6 +124,7 @@ def _tag2(data: bytes, address: int, stamp: float) -> Sequence[Observation]:
                     channel=5,
                     source_address=address,
                     ts=stamp,
+                    raw_fields={"tag2_sub": 5, "field": "sf_target"},
                 )
             )
         if wf:

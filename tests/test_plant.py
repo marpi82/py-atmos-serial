@@ -222,3 +222,12 @@ def test_circuit_state_coerces_kind_from_index() -> None:
     """Constructing circuit=5 never leaves kind=ox."""
     assert CircuitState(circuit=CIRCUIT_DHW).kind == "dhw"
     assert CircuitState(circuit=1, kind="dhw").kind == "ox"
+
+
+def test_circuit_state_positional_climate_fields_unchanged() -> None:
+    """Kind is keyword-only so CircuitState(1, 17.4, 31.5) keeps climate meaning."""
+    state = CircuitState(1, 17.4, 31.5)
+    assert state.circuit == 1
+    assert state.room_temp == pytest.approx(17.4)
+    assert state.room_humidity == pytest.approx(31.5)
+    assert state.kind == "ox"

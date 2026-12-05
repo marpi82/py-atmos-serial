@@ -105,7 +105,11 @@ research*; it must not fork the semantic command surface.
 Write path
 ----------
 
-* Writes go through Plant / circuit APIs (when added), then armed TX helpers.
+* Transport direction: ``ByteSource`` (RX) is live; ``ByteSink`` is the TX
+  contract. ``UnarmedByteSink`` raises ``NotImplementedError`` on every write
+  until capture-backed encode + explicit arming exist.
+* Semantic writes go through Plant / circuit APIs (when added), then armed TX
+  helpers that use a real sink — not Observation.
 * Do not assume ARU panel writes and WG1000 writes are bit-identical until
   labeled captures prove it (slot index, record/subid, gates).
 * ARU dial offset (±3) is not yet mapped to C0 comfort/reduced fields; do not
