@@ -19,7 +19,7 @@ class Observation:
             ``bool``, ``str``). The ``rtc`` key is the exception: its value is a
             small ``dict`` of calendar fields from the C0 tag3 block.
         unit: Unit string when applicable (``°C``, ``%``, …).
-        channel: Room or circuit index when the key is channel-scoped.
+        channel: ACD Ox index ``1…4`` (``O1…O4``) when the key is room-scoped.
         source_address: 24-bit wire address of the frame that produced this.
         ts: Monotonic receive timestamp.
         raw_fields: Optional decoder-specific extras for diagnostics.
