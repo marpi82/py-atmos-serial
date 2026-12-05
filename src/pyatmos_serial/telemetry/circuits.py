@@ -32,7 +32,8 @@ class CircuitState:
     Attributes:
         circuit: ``1…4`` = ACD ``O1…O4``; ``5`` = DHW/TUV/CWU. Not a peer
             address and not a site label.
-        kind: ``ox`` for room/heating Ox, ``dhw`` for domestic hot water.
+        kind: Always derived from ``circuit`` (``ox`` or ``dhw``). A mismatched
+            constructor argument is coerced.
         room_temp: Current temperature in °C (room for Ox; tank for DHW).
         room_humidity: Relative humidity in % when observed (usually Ox only).
         comfort_setpoint: Comfort setpoint in °C when observed.
@@ -48,6 +49,12 @@ class CircuitState:
     reduced_setpoint: float | None = None
     updated_at: float | None = None
 
+    def __post_init__(self) -> None:
+        """Coerce ``kind`` to match ``circuit`` (avoids ``circuit=5, kind=ox``)."""
+        expected = circuit_kind(self.circuit)
+        if self.kind != expected:
+            object.__setattr__(self, "kind", expected)
+
 
 def circuit_kind(circuit: int) -> CircuitKind:
     """Return ``ox`` or ``dhw`` for a homepage circuit index."""
@@ -61,17 +68,17 @@ def empty_circuit(circuit: int) -> CircuitState:
     return CircuitState(circuit=circuit, kind=circuit_kind(circuit))
 
 
-def merge_climate_field(state: CircuitState, observation: Observation) -> CircuitState:
+def _merge_climate_field(state: CircuitState, observation: Observation) -> CircuitState:
     """Merge one climate observation into ``state`` (freshness always advances)."""
     updates: dict[str, Any] = {"updated_at": observation.ts}
-    value = as_optional_float(observation.value)
+    value = _as_optional_float(observation.value)
     field = _climate_attr(observation)
     if field is not None and value is not None:
         updates[field] = value
     return replace(state, **updates)
 
 
-def as_optional_float(value: Any) -> float | None:
+def _as_optional_float(value: Any) -> float | None:
     """Return a float engineering value, or ``None`` when the sample is unusable."""
     if value is None or isinstance(value, bool):
         return None
@@ -88,6 +95,6 @@ def _climate_attr(observation: Observation) -> str | None:
     return None
 
 
-def is_climate_observation(observation: Observation) -> bool:
+def _is_climate_observation(observation: Observation) -> bool:
     """True when ``observation`` carries homepage climate for Ox or DHW."""
     return _climate_attr(observation) is not None

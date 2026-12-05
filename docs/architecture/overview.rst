@@ -2,7 +2,7 @@ Architecture
 ============
 
 ``py-atmos-serial`` is the ATMOSNET **protocol library** (bus client today;
-circuit state, write ops, and peer emulation later). It listens on RS485 (or a
+``Plant`` state, write ops, and peer emulation later). It listens on RS485 (or a
 capture replay via ``ReplaySource``), validates frames, and turns known
 payloads into semantic observations. It does not require a WG1000 gateway or
 any particular panel on the wire.

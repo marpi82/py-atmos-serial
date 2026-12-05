@@ -9,10 +9,10 @@ from pyatmos_serial.telemetry.circuits import (
     CIRCUIT_MAX,
     CIRCUIT_MIN,
     CircuitState,
-    as_optional_float,
+    _as_optional_float,
+    _is_climate_observation,
+    _merge_climate_field,
     empty_circuit,
-    is_climate_observation,
-    merge_climate_field,
 )
 from pyatmos_serial.telemetry.observation import Observation
 
@@ -42,8 +42,8 @@ class Plant:
     target this object (or a circuit on it), not Observation.
 
     Bus-backed and lazy: circuits and sensors appear after the first matching
-    sample. Observations marked ``raw_fields["ox_inferred"]`` never update
-    circuits.
+    sample. Observations marked ``raw_fields["ox_inferred"]`` are ignored
+    entirely (neither circuits nor plant sensors).
     """
 
     def __init__(self) -> None:
@@ -91,7 +91,7 @@ class Plant:
         circuit_id = _circuit_id_from_observation(observation)
         if circuit_id is not None:
             previous = self._circuits.get(circuit_id) or empty_circuit(circuit_id)
-            updated = merge_climate_field(previous, observation)
+            updated = _merge_climate_field(previous, observation)
             self._circuits[circuit_id] = updated
             return updated
         if observation.key in _PLANT_SENSORS:
@@ -107,7 +107,7 @@ class Plant:
         return tuple(self._circuits[idx] for idx in sorted(self._circuits))
 
     def _apply_plant_sensor(self, observation: Observation) -> PlantSnapshot:
-        value = as_optional_float(observation.value)
+        value = _as_optional_float(observation.value)
         self._sensors_updated_at = observation.ts
         if value is not None:
             if observation.key == "outdoor_temp":
@@ -118,7 +118,7 @@ class Plant:
 
 
 def _circuit_id_from_observation(observation: Observation) -> int | None:
-    if not is_climate_observation(observation):
+    if not _is_climate_observation(observation):
         return None
     if observation.key == "dhw_temp":
         return CIRCUIT_DHW

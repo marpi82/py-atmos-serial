@@ -19,9 +19,9 @@ class Observation:
             ``bool``, ``str``). The ``rtc`` key is the exception: its value is a
             small ``dict`` of calendar fields from the C0 tag3 block.
         unit: Unit string when applicable (``°C``, ``%``, …).
-        channel: Optional index when the key is channel-scoped. For room climate
-            keys this is ACD ``O1…O4`` (``1…4``). Display may also stamp other
-            keys (e.g. ``flow_temp`` VF1/VF2) with a channel.
+        channel: Optional index when the key is channel-scoped. For homepage
+            climate keys: ACD ``O1…O4`` (``1…4``) or DHW setpoints (``5``).
+            Display may also stamp other keys (e.g. ``flow_temp`` VF1/VF2).
         source_address: 24-bit wire address of the frame that produced this.
         ts: Monotonic receive timestamp.
         raw_fields: Optional decoder-specific extras for diagnostics.

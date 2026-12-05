@@ -156,7 +156,7 @@ async def test_feed_plant_from_room_fixture() -> None:
 
 
 def test_pipeline_rooms_fixture_fills_dhw_and_boiler() -> None:
-    """wg_c0_rooms.bin drives DHW circuit 5 and plant boiler/outdoor."""
+    """wg_c0_rooms.bin drives DHW circuit 5 and plant boiler_temp."""
     pipeline = TelemetryPipeline()
     plant = Plant()
     batch = pipeline.decode(decode_frame((FIXTURES / "wg_c0_rooms.bin").read_bytes()))
@@ -216,3 +216,9 @@ def test_circuit_constants() -> None:
     assert CIRCUIT_OX_MAX == 4
     assert CIRCUIT_DHW == 5
     assert CIRCUIT_MAX == 5
+
+
+def test_circuit_state_coerces_kind_from_index() -> None:
+    """Constructing circuit=5 never leaves kind=ox."""
+    assert CircuitState(circuit=CIRCUIT_DHW).kind == "dhw"
+    assert CircuitState(circuit=1, kind="dhw").kind == "ox"
