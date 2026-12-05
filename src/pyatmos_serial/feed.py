@@ -13,9 +13,9 @@ from typing import Protocol
 from pyatmos_serial.errors import ProtocolError
 from pyatmos_serial.protocol.constants import DEFAULT_EVENT_QUEUE_SIZE
 from pyatmos_serial.protocol.frame import AtmosnetFrame, FrameParser
-from pyatmos_serial.telemetry.circuits import CircuitStore
 from pyatmos_serial.telemetry.observation import Observation, ObservationBatch
 from pyatmos_serial.telemetry.pipeline import TelemetryPipeline
+from pyatmos_serial.telemetry.plant import Plant
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +166,7 @@ class AtmosSerialFeed:
         self.bytes_seen = 0
         self.bus = EventBus()
         self.store = ValueStore()
-        self.circuits = CircuitStore()
+        self.plant = Plant()
         self.last_batches: list[ObservationBatch] = []
 
     @property
@@ -232,7 +232,7 @@ class AtmosSerialFeed:
                 # Always publish: Home Assistant freshness must advance even when
                 # the engineering value is unchanged on a quiet bus.
                 self.store.upsert(observation)
-                self.circuits.apply(observation)
+                self.plant.apply(observation)
                 await self.bus.publish(observation)
                 published += 1
         return published

@@ -106,10 +106,23 @@ def _tag2(data: bytes, address: int, stamp: float) -> Sequence[Observation]:
         return out
     if sub == 5 and len(data) >= 21:
         # ATMOS channel codes: SF = DHW tank, WF = boiler water (same as display).
+        # Layout mirrors room blocks: @17 comfort-like SF target; @19 is WF (plant),
+        # not DHW reduced — do not emit reduced_setpoint from WF.
         sf, _unused = struct.unpack_from("<HH", data, 2)
-        _packed, wf = struct.unpack_from("<HH", data, 17)
+        comfort, wf = struct.unpack_from("<HH", data, 17)
         if sf:
             out.append(Observation("dhw_temp", half_to_quantity(sf), "°C", source_address=address, ts=stamp))
+        if comfort:
+            out.append(
+                Observation(
+                    "comfort_setpoint",
+                    half_to_quantity(comfort),
+                    "°C",
+                    channel=5,
+                    source_address=address,
+                    ts=stamp,
+                )
+            )
         if wf:
             out.append(Observation("boiler_temp", half_to_quantity(wf), "°C", source_address=address, ts=stamp))
         return out

@@ -7,8 +7,17 @@ Versions follow CalVer from git tags. This file starts at the sketch.
 
 ### Added
 
-- `CircuitState` / `CircuitStore`: ACD Ox (`O1…O4` → `circuit` 1…4) room climate
-  reduced from observations; wired on `AtmosSerialFeed.circuits`.
+- `Plant` / `PlantSnapshot`: product installation state on `AtmosSerialFeed.plant`
+  (homepage circuits + outdoor/boiler sensors).
+- DHW/TUV as `circuit` 5 (`kind="dhw"`); C0 tag2 sub5 emits `comfort_setpoint`
+  on channel 5 (SF target). WF stays `boiler_temp` on the plant.
+
+### Changed
+
+- Breaking: removed public `CircuitStore` and `AtmosSerialFeed.circuits`.
+  Use `Plant` / `feed.plant` (circuits live inside the plant).
+- `CircuitState` gains `kind` (`ox` | `dhw`); constants `CIRCUIT_OX_MAX`,
+  `CIRCUIT_DHW` (`CIRCUIT_MAX` is now 5).
 
 ## [2026.12.0a1] - 2026-12-02
 
