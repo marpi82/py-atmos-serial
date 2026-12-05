@@ -651,6 +651,31 @@ def test_c0_wg_skips_individual_zero_fields() -> None:
     assert empty is None
 
 
+def test_c0_wg_sub5_emits_dhw_comfort_not_reduced_from_wf() -> None:
+    """Tag2 sub5: SF + @17 comfort@ch5 + WF boiler; WF is never reduced_setpoint."""
+    sf = quantity_to_half(58.9).to_bytes(2, "little")
+    comfort = quantity_to_half(50.0).to_bytes(2, "little")
+    wf = quantity_to_half(45.0).to_bytes(2, "little")
+    tag2 = bytes([2, 24, 5, 0x0B]) + sf + b"\x00\x00" + bytes(11) + comfort + wf + b"\x00"
+    frame = decode_frame(
+        encode_frame(
+            sequence=1,
+            kind=KIND_TYPE1,
+            address=ADDR_WG1000,
+            payload=b"\xc0\x00\x01\x00\x00\x00" + tag2,
+        )
+    )
+    batch = decode_c0_wg(frame)
+    assert batch is not None
+    by_key = {obs.key: obs for obs in batch.observations}
+    assert set(by_key) == {"dhw_temp", "comfort_setpoint", "boiler_temp"}
+    assert by_key["dhw_temp"].value == pytest.approx(58.9)
+    assert by_key["comfort_setpoint"].channel == 5
+    assert by_key["comfort_setpoint"].value == pytest.approx(50.0)
+    assert by_key["boiler_temp"].value == pytest.approx(45.0)
+    assert "reduced_setpoint" not in by_key
+
+
 def test_display_single_page_scan_finds_known_captions() -> None:
     """Envelope strip + scan recovers captions from one AC16D page."""
     payloads = [

@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from types import TracebackType
 
-from pyatmos_serial.feed import AtmosSerialFeed, ByteSource, ObservationUpdate
+from pyatmos_serial.feed import AtmosSerialFeed, ObservationUpdate
+from pyatmos_serial.port import ByteSource
 from pyatmos_serial.telemetry.peers import PeerInventory
 from pyatmos_serial.telemetry.pipeline import TelemetryPipeline
 

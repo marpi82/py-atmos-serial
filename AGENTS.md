@@ -21,15 +21,15 @@ package.
 no panels) are normal — fewer observations, not a protocol error.
 
 Product assumptions and roadmap: `docs/architecture/assumptions.rst`,
-`docs/architecture/roadmap.rst`. `CircuitState` is keyed by ACD **O1…O4**
-(`circuit` 1…4); site labels/peers stay in consumer config. TX stays armed/off
-by default.
+`docs/architecture/roadmap.rst`. `Observation` is RX-only decode; product state
+is `Plant` (`feed.plant`) with circuits O1…O4 + DHW inside and plant sensors
+beside them. Site labels/peers stay in consumer config. TX stays armed/off by
+default.
 
 Do not invent undocumented opcodes. Prefer diagnostics hooks (`unknown_payloads`,
 `compare_sessions`) when extending coverage. A decoded observation is the only
 freshness signal Home Assistant may prefer over WG1000. Semantic write APIs
-(when added) target circuits/slots, not “impersonate peer X” as the primary
-command surface.
+(when added) target `Plant` / circuits, not “impersonate peer X”.
 
 ## Commands
 

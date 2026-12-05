@@ -1,18 +1,21 @@
-"""ACD Ox circuit state reduced from room observations."""
+"""Homepage circuit snapshots (ACD Ox and DHW) owned by :class:`~pyatmos_serial.telemetry.plant.Plant`."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
 
 from pyatmos_serial.telemetry.observation import Observation
 
-# ACD O1..O4 — public circuit index matches tag2 sub / Observation.channel.
-CIRCUIT_MIN = 1
-CIRCUIT_MAX = 4
+CircuitKind = Literal["ox", "dhw"]
 
-# Observation.key → CircuitState field (names match today).
-_ROOM_FIELDS: frozenset[str] = frozenset(
+# ACD O1..O4; DHW/TUV/CWU is homepage slot 5 (tag2 sub 5 / WG TUV).
+CIRCUIT_MIN = 1
+CIRCUIT_OX_MAX = 4
+CIRCUIT_DHW = 5
+CIRCUIT_MAX = CIRCUIT_DHW
+
+_CLIMATE_FIELDS: frozenset[str] = frozenset(
     {
         "room_temp",
         "room_humidity",
@@ -24,16 +27,21 @@ _ROOM_FIELDS: frozenset[str] = frozenset(
 
 @dataclass(frozen=True)
 class CircuitState:
-    """Latest room-climate snapshot for one ACD Ox circuit.
+    """Latest climate snapshot for one homepage circuit inside a plant.
+
+    Positional fields stay ``circuit``, then climate values (same order as the
+    former Ox-only snapshot). ``kind`` is keyword-only and always coerced from
+    ``circuit``.
 
     Attributes:
-        circuit: ACD index ``1…4`` (``O1…O4``). Not a peer address and not a
-            site label.
-        room_temp: Room temperature in °C when observed.
-        room_humidity: Room relative humidity in % when observed.
+        circuit: ``1…4`` = ACD ``O1…O4``; ``5`` = DHW/TUV/CWU. Not a peer
+            address and not a site label.
+        room_temp: Current temperature in °C (room for Ox; tank for DHW).
+        room_humidity: Relative humidity in % when observed (usually Ox only).
         comfort_setpoint: Comfort setpoint in °C when observed.
         reduced_setpoint: Reduced / eco setpoint in °C when observed.
-        updated_at: Monotonic timestamp of the last applied room observation.
+        updated_at: Monotonic timestamp of the last applied climate sample.
+        kind: Always derived from ``circuit`` (``ox`` or ``dhw``).
     """
 
     circuit: int
@@ -42,71 +50,34 @@ class CircuitState:
     comfort_setpoint: float | None = None
     reduced_setpoint: float | None = None
     updated_at: float | None = None
+    kind: CircuitKind = field(default="ox", kw_only=True)
+
+    def __post_init__(self) -> None:
+        """Coerce ``kind`` to match ``circuit`` (avoids ``circuit=5, kind=ox``)."""
+        expected = circuit_kind(self.circuit)
+        if self.kind != expected:
+            object.__setattr__(self, "kind", expected)
 
 
-class CircuitStore:
-    """Reduce channel-scoped room observations into per-Ox :class:`CircuitState`.
-
-    Bus-backed and lazy: an Ox appears after the first matching sample, not as a
-    full ACD inventory. Non-room keys, channels outside ``1…4``, and observations
-    marked ``raw_fields["ox_inferred"]`` (compact ``FFC0FF`` replies with a
-    lab peer→channel heuristic) are ignored. Site labels and peer binding are
-    not stored here.
-    """
-
-    def __init__(self) -> None:
-        """Start with no circuits touched yet."""
-        self._states: dict[int, CircuitState] = {}
-
-    def apply(self, observation: Observation) -> CircuitState | None:
-        """Apply one observation and return the updated circuit when relevant.
-
-        Freshness (``updated_at``) advances even when the engineering value is
-        unchanged. Non-float values leave the previous field intact but still
-        refresh ``updated_at``. Circuits are created on first matching sample.
-
-        Args:
-            observation: Decoded sample from the telemetry pipeline.
-
-        Returns:
-            The new :class:`CircuitState` when ``observation`` maps to Ox, else
-            ``None``.
-        """
-        circuit = _circuit_from_observation(observation)
-        if circuit is None:
-            return None
-        previous = self._states.get(circuit) or CircuitState(circuit=circuit)
-        updated = _merge_room_field(previous, observation)
-        self._states[circuit] = updated
-        return updated
-
-    def get(self, circuit: int) -> CircuitState | None:
-        """Return the last state for ``circuit``, or ``None`` if never seen."""
-        return self._states.get(circuit)
-
-    def circuits(self) -> tuple[CircuitState, ...]:
-        """Return known circuits ordered by Ox index."""
-        return tuple(self._states[idx] for idx in sorted(self._states))
+def circuit_kind(circuit: int) -> CircuitKind:
+    """Return ``ox`` or ``dhw`` for a homepage circuit index."""
+    if circuit == CIRCUIT_DHW:
+        return "dhw"
+    return "ox"
 
 
-def _circuit_from_observation(observation: Observation) -> int | None:
-    if observation.key not in _ROOM_FIELDS:
-        return None
-    if observation.raw_fields.get("ox_inferred"):
-        # Compact FFC0FF replies stamp channel from reply shape (lab heuristic),
-        # not from a decoded Ox index — do not merge into CircuitState.
-        return None
-    channel = observation.channel
-    if channel is None or not (CIRCUIT_MIN <= channel <= CIRCUIT_MAX):
-        return None
-    return channel
+def empty_circuit(circuit: int) -> CircuitState:
+    """Build an empty :class:`CircuitState` for ``circuit``."""
+    return CircuitState(circuit=circuit, kind=circuit_kind(circuit))
 
 
-def _merge_room_field(state: CircuitState, observation: Observation) -> CircuitState:
+def _merge_climate_field(state: CircuitState, observation: Observation) -> CircuitState:
+    """Merge one climate observation into ``state`` (freshness always advances)."""
     updates: dict[str, Any] = {"updated_at": observation.ts}
     value = _as_optional_float(observation.value)
-    if value is not None:
-        updates[observation.key] = value
+    field = _climate_attr(observation)
+    if field is not None and value is not None:
+        updates[field] = value
     return replace(state, **updates)
 
 
@@ -117,3 +88,16 @@ def _as_optional_float(value: Any) -> float | None:
     if isinstance(value, int | float):
         return float(value)
     return None
+
+
+def _climate_attr(observation: Observation) -> str | None:
+    if observation.key == "dhw_temp":
+        return "room_temp"
+    if observation.key in _CLIMATE_FIELDS:
+        return observation.key
+    return None
+
+
+def _is_climate_observation(observation: Observation) -> bool:
+    """True when ``observation`` carries homepage climate for Ox or DHW."""
+    return _climate_attr(observation) is not None
